@@ -206,6 +206,7 @@ Adjustments and opening stock don't need their own tables. Their ledger row, wit
 | Expenses | Expenses | Record operating expenses by date and category; void a mistaken one |
 | Account | Account, Backup | Change the username or password (current password required); create a new recovery code (current password required); download a full `.sql` backup |
 | Every page | — | Light/dark theme button in the top bar; the same menu, page title and messages everywhere |
+| Every list | — | The same pager under each list (`pagination()` in components.php): "Showing 26–50 of 132", Previous, numbered pages (1 … 4 5 6 … 20) and Next, keeping the filters; shown whenever the list has rows, even on one page. Sales history also has Rows per page (10, 25, 50, 100; `per_page`, default 25) and shows the last page for a page number past the end |
 
 ## 5. Calculations
 

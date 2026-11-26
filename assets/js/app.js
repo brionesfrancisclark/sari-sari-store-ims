@@ -8,6 +8,7 @@
  * - a form is sent only once, so a double-click cannot save something twice, and the button
  *   that sent it shows a spinner until the next page arrives
  * - messages can be closed; an image that fails to load shows its placeholder
+ * - forms with data-autosubmit (e.g. "Rows per page") apply a choice at once; their button is hidden
  * Everything still works without this script: the server checks every form again.
  */
 (() => {
@@ -401,5 +402,14 @@
         if (img.complete && img.naturalWidth === 0) {
             showPlaceholder(img);
         }
+    });
+
+    // ---------- Choices that apply at once ----------
+
+    document.querySelectorAll('form[data-autosubmit]').forEach((form) => {
+        form.querySelectorAll('[data-autosubmit-button]').forEach((button) => {
+            button.hidden = true;
+        });
+        form.addEventListener('change', () => form.requestSubmit());
     });
 })();

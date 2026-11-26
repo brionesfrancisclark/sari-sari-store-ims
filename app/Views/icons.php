@@ -20,6 +20,8 @@ function icon(string $name, string $class = 'icon'): string
         'trash' => '<path d="M4 7h16"/><path d="M9 7V4h6v3"/><path d="M6 7l1 13h10l1-13"/>',
         'archive' => '<rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v12h14V8"/><path d="M10 12h4"/>',
         'back' => '<path d="M19 12H5"/><path d="M11 6l-6 6 6 6"/>',
+        'chevron-left' => '<path d="M15 6l-6 6 6 6"/>',
+        'chevron-right' => '<path d="M9 6l6 6-6 6"/>',
         'stock-in' => '<path d="M12 3v10"/><path d="M8 9l4 4 4-4"/><path d="M4 14v5a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5"/>',
         'stock-out' => '<path d="M12 13V3"/><path d="M8 7l4-4 4 4"/><path d="M4 14v5a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5"/>',
         'adjust' => '<path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/>'

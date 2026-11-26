@@ -872,7 +872,62 @@ form.is-submitting button {
 
 .pagination-links {
     display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+}
+
+.pagination-page {
+    min-width: 40px;
+    padding-inline: 10px;
+    font-variant-numeric: tabular-nums;
+}
+
+.pagination-page.is-current {
+    color: var(--on-primary);
+    background: var(--primary);
+    border-color: var(--primary);
+    cursor: default;
+}
+
+.pagination-gap {
+    min-width: 16px;
+    color: var(--text-muted);
+    text-align: center;
+}
+
+.pagination-size {
+    display: flex;
+    align-items: center;
     gap: 8px;
+    margin: 0;
+    font-size: 0.875rem;
+    color: var(--text-muted);
+}
+
+.pagination-size .input {
+    width: auto;
+    min-height: 40px;
+}
+
+.pagination-size [hidden] {
+    display: none;
+}
+
+@media (max-width: 639px) {
+    /* Phones: count on its own line, then the pages (narrower, so 1 … 4 5 6 … 20 fits) and the size choice. */
+    .pagination-count {
+        flex-basis: 100%;
+    }
+
+    .pagination-links {
+        gap: 4px;
+    }
+
+    .pagination-links .btn {
+        min-width: 34px;
+        padding-inline: 6px;
+    }
 }
 
 .card-flush {

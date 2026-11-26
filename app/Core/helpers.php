@@ -98,6 +98,12 @@ function query_int(string $key): ?int
     return is_string($value) && preg_match('/^[1-9]\d{0,9}$/', $value) === 1 ? (int) $value : null;
 }
 
+/** The last page for this many rows: page numbers above it are brought back to it. */
+function last_page(int $total, int $perPage): int
+{
+    return max(1, (int) ceil($total / $perPage));
+}
+
 /** Text from the address bar (?q=tuna), trimmed ('' when missing). */
 function query_string(string $key): string
 {

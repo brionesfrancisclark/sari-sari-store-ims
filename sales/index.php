@@ -24,8 +24,14 @@ $filters = [
     'status' => isset(SalesService::STATUSES[$status]) ? $status : 'all',
     'type' => isset(SalesService::TYPES[$type]) ? $type : 'all',
 ];
+$perPage = in_array(query_int('per_page'), SalesService::PAGE_SIZES, true) ? (int) query_int('per_page') : SalesService::PER_PAGE;
 $page = query_int('page') ?? 1;
-$result = SalesService::search($filters, $page);
+$result = SalesService::search($filters, $page, $perPage);
+if ($page > 1 && $result['rows'] === [] && $result['total'] > 0) {
+    // A page past the end (an old link, or fewer rows per page now): show the last page instead.
+    $page = last_page($result['total'], $perPage);
+    $result = SalesService::search($filters, $page, $perPage);
+}
 $summary = SalesService::summary($filters);
 $isFiltered = $filters['q'] !== '' || $from !== null || $to !== null || $filters['status'] !== 'all' || $filters['type'] !== 'all';
 
@@ -55,6 +61,9 @@ require APP_ROOT . '/app/Views/layout/header.php';
 </div>
 
 <form class="filters filters-6" method="get" role="search">
+    <?php if ($perPage !== SalesService::PER_PAGE): ?>
+        <input type="hidden" name="per_page" value="<?= $perPage ?>">
+    <?php endif; ?>
     <div class="field">
         <label for="q">Search</label>
         <input class="input" type="search" id="q" name="q" value="<?= e($filters['q']) ?>" maxlength="100"
@@ -159,12 +168,13 @@ require APP_ROOT . '/app/Views/layout/header.php';
             </tbody>
         </table>
     </div>
-    <?= pagination($page, SalesService::PER_PAGE, $result['total'], [
+    <?= pagination($page, $perPage, $result['total'], [
         'q' => $filters['q'],
         'status' => $filters['status'] === 'all' ? null : $filters['status'],
         'type' => $filters['type'] === 'all' ? null : $filters['type'],
         'from' => $from,
         'to' => $to,
-    ]) ?>
+        'per_page' => $perPage === SalesService::PER_PAGE ? null : $perPage,
+    ], SalesService::PAGE_SIZES) ?>
 <?php endif; ?>
 <?php require APP_ROOT . '/app/Views/layout/footer.php'; ?>

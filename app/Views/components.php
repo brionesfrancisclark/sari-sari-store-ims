@@ -461,29 +461,75 @@ function stock_badge(array $product): string
     return '';
 }
 
-/** "Showing 26–50 of 132" with Previous and Next links that keep the current filters. */
-function pagination(int $page, int $perPage, int $total, array $query): string
+/**
+ * The pager under a list: "Showing 26–50 of 132", Previous, numbered pages (1 … 4 5 6 … 20) and Next,
+ * all keeping the current filters ($query). Shown whenever the list has rows, even on one page.
+ * With $sizes (e.g. [10, 25, 50, 100]) it also offers "Rows per page"; the choice travels as per_page,
+ * which $query must then carry (null when it is the default, so links stay short).
+ */
+function pagination(int $page, int $perPage, int $total, array $query, array $sizes = []): string
 {
-    $pages = max(1, (int) ceil($total / $perPage));
-    if ($pages === 1 && $page === 1) {
+    if ($total === 0) {
         return '';
     }
+    $pages = last_page($total, $perPage);
+    $page = min(max(1, $page), $pages);
     $link = static function (int $target) use ($query): string {
         $params = array_filter($query + ['page' => $target], static fn ($v): bool => $v !== null && $v !== '');
         return '?' . http_build_query($params);
     };
-    $from = min($total, ($page - 1) * $perPage + 1);
+    $from = ($page - 1) * $perPage + 1;
     $to = min($total, $page * $perPage);
 
-    $html = '<nav class="pagination" aria-label="Pages"><span class="muted">Showing ' . number_format($from) . '–'
+    // First, last, and the pages next to the current one; "…" stands for two or more skipped pages.
+    $shown = array_values(array_unique(array_filter([1, $page - 1, $page, $page + 1, $pages], static fn (int $p): bool => $p >= 1 && $p <= $pages)));
+    sort($shown);
+    $items = [];
+    $previous = 0;
+    foreach ($shown as $number) {
+        if ($number - $previous === 2) {
+            $items[] = $previous + 1;
+        } elseif ($number - $previous > 2) {
+            $items[] = null;
+        }
+        $items[] = $number;
+        $previous = $number;
+    }
+
+    $html = '<nav class="pagination" aria-label="Pages"><span class="muted pagination-count">Showing ' . number_format($from) . '–'
         . number_format($to) . ' of ' . number_format($total) . '</span><span class="pagination-links">';
     $html .= $page > 1
-        ? '<a class="btn btn-secondary btn-sm" href="' . e($link($page - 1)) . '">Previous</a>'
-        : '<span class="btn btn-secondary btn-sm is-disabled" aria-disabled="true">Previous</span>';
+        ? '<a class="btn btn-secondary btn-sm" href="' . e($link($page - 1)) . '" rel="prev" aria-label="Previous page">' . icon('chevron-left') . '<span class="hide-sm">Previous</span></a>'
+        : '<span class="btn btn-secondary btn-sm is-disabled" aria-disabled="true" aria-label="Previous page">' . icon('chevron-left') . '<span class="hide-sm">Previous</span></span>';
+    foreach ($items as $number) {
+        if ($number === null) {
+            $html .= '<span class="pagination-gap" aria-hidden="true">…</span>';
+        } elseif ($number === $page) {
+            $html .= '<span class="btn btn-sm pagination-page is-current" aria-current="page"><span class="sr-only">Page </span>' . number_format($number) . '</span>';
+        } else {
+            $html .= '<a class="btn btn-secondary btn-sm pagination-page" href="' . e($link($number)) . '"><span class="sr-only">Page </span>' . number_format($number) . '</a>';
+        }
+    }
     $html .= $page < $pages
-        ? '<a class="btn btn-secondary btn-sm" href="' . e($link($page + 1)) . '">Next</a>'
-        : '<span class="btn btn-secondary btn-sm is-disabled" aria-disabled="true">Next</span>';
-    return $html . '</span></nav>';
+        ? '<a class="btn btn-secondary btn-sm" href="' . e($link($page + 1)) . '" rel="next" aria-label="Next page"><span class="hide-sm">Next</span>' . icon('chevron-right') . '</a>'
+        : '<span class="btn btn-secondary btn-sm is-disabled" aria-disabled="true" aria-label="Next page"><span class="hide-sm">Next</span>' . icon('chevron-right') . '</span>';
+    $html .= '</span>';
+
+    if ($sizes !== []) {
+        // A plain GET form, so it works without JavaScript; app.js sends it as soon as the choice changes.
+        $html .= '<form class="pagination-size" method="get" data-autosubmit>';
+        foreach ($query as $name => $value) {
+            if ($name !== 'per_page' && $value !== null && $value !== '') {
+                $html .= '<input type="hidden" name="' . e((string) $name) . '" value="' . e((string) $value) . '">';
+            }
+        }
+        $html .= '<label for="per_page">Rows per page</label><select class="input input-sm" id="per_page" name="per_page">';
+        foreach ($sizes as $size) {
+            $html .= '<option value="' . (int) $size . '"' . ((int) $size === $perPage ? ' selected' : '') . '>' . (int) $size . '</option>';
+        }
+        $html .= '</select><button class="btn btn-secondary btn-sm" type="submit" data-autosubmit-button>Show</button></form>';
+    }
+    return $html . '</nav>';
 }
 
 /**

@@ -27,6 +27,7 @@ final class SalesService
 {
     public const MAX_LINES = 100;
     public const PER_PAGE = 25;
+    public const PAGE_SIZES = [10, 25, 50, 100];   // choices for "Rows per page" on Sales history
     public const STATUSES = ['all' => 'All', 'completed' => 'Completed', 'voided' => 'Voided'];
     public const TYPES = ['all' => 'Cash and utang', 'cash' => 'Cash sales', 'credit' => 'Utang'];
 
@@ -249,7 +250,7 @@ final class SalesService
      * @param array{q: string, from: ?string, to: ?string, status: string, type?: string} $filters
      * @return array{rows: list<array>, total: int}
      */
-    public static function search(array $filters, int $page): array
+    public static function search(array $filters, int $page, int $perPage = self::PER_PAGE): array
     {
         [$where, $params] = self::where($filters);
         $total = (int) Database::value("SELECT COUNT(*) FROM sales s LEFT JOIN customers c ON c.id = s.customer_id WHERE {$where}", $params);
@@ -263,7 +264,7 @@ final class SalesService
               WHERE {$where}
               ORDER BY s.id DESC
               LIMIT :limit OFFSET :offset",
-            $params + ['limit' => self::PER_PAGE, 'offset' => ($page - 1) * self::PER_PAGE]
+            $params + ['limit' => $perPage, 'offset' => ($page - 1) * $perPage]
         );
         return ['rows' => $rows, 'total' => $total];
     }
