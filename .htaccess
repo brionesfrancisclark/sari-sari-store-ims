@@ -1,0 +1,7 @@
+# No folder listings (XAMPP turns them on by default).
+Options -Indexes
+
+# Never serve hidden files such as .htaccess.
+<FilesMatch "^\.">
+    Require all denied
+</FilesMatch>

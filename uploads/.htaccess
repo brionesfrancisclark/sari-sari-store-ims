@@ -1,0 +1,14 @@
+# Uploaded product images. Only image files with the app's own random names are served,
+# and nothing in this folder can run as code.
+Options -Indexes -ExecCGI
+<IfModule php_module>
+    php_flag engine off
+</IfModule>
+Require all denied
+<FilesMatch "^[0-9a-f]{32}\.(jpg|png|gif|webp)$">
+    Require all granted
+</FilesMatch>
+<IfModule mod_headers.c>
+    Header set X-Content-Type-Options "nosniff"
+    Header set Content-Security-Policy "default-src 'none'; img-src 'self'; sandbox"
+</IfModule>

@@ -1,0 +1,10 @@
+# Private to this computer: holds the database password (copy app/config.example.php instead)
+/app/config.php
+
+# Store data, not code: database backups, logins, error logs and product photos
+/storage/backups/*
+/storage/sessions/*
+/storage/logs/*
+/uploads/products/*
+!/storage/backups/.gitkeep
+!/uploads/products/.gitkeep
