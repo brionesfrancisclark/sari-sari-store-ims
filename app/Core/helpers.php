@@ -10,7 +10,12 @@ declare(strict_types=1);
 function config(?string $key = null, mixed $default = null): mixed
 {
     static $config = null;
-    $config ??= require APP_ROOT . '/app/config.php';
+    if ($config === null) {
+        if (!is_file(APP_ROOT . '/app/config.php')) {
+            setup_needed();
+        }
+        $config = require APP_ROOT . '/app/config.php';
+    }
 
     if ($key === null) {
         return $config;
@@ -23,6 +28,35 @@ function config(?string $key = null, mixed $default = null): mixed
         $value = $value[$part];
     }
     return $value;
+}
+
+/**
+ * No app/config.php on this computer yet: a copy from GitHub never has one, because it holds the
+ * database password. Explains the one step that fixes it. Plain page: no settings exist to build URLs.
+ */
+function setup_needed(): never
+{
+    $setup = str_replace('/', DIRECTORY_SEPARATOR, APP_ROOT) . DIRECTORY_SEPARATOR . 'tools' . DIRECTORY_SEPARATOR . 'setup.bat';
+    if (PHP_SAPI === 'cli') {
+        fwrite(STDERR, "This computer is not set up yet (app/config.php is missing). Double-click {$setup} first.\n");
+        exit(1);
+    }
+    http_response_code(503);
+    header('Content-Type: text/html; charset=utf-8');
+    echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
+        . '<title>Set up this computer</title><style>body{margin:0;padding:32px 16px;font:16px/1.6 system-ui,sans-serif;background:#f4f6f5;color:#16211f}'
+        . 'main{max-width:560px;margin:0 auto;padding:28px;background:#fff;border:1px solid #d5dedb;border-radius:12px}h1{margin:0 0 8px;font-size:1.4rem}'
+        . 'code{padding:2px 6px;background:#eef2f1;border-radius:4px;word-break:break-all}'
+        . '@media (prefers-color-scheme:dark){body{background:#0f1715;color:#e3ebe9}main{background:#17211f;border-color:#2b3a37}code{background:#22302d}}</style></head>'
+        . '<body><main><h1>Set up this computer first</h1>'
+        . '<p>The system is here, but this computer does not have its settings file yet. That is normal after '
+        . 'downloading it from GitHub: the file holds the database password, so it is never uploaded.</p><ol>'
+        . '<li>Open the <strong>XAMPP Control Panel</strong> and start <strong>Apache</strong> and <strong>MySQL</strong>.</li>'
+        . '<li>Double-click <code>' . e($setup) . '</code> and wait for “Done”.</li>'
+        . '<li>Reload this page.</li></ol>'
+        . '<p>Moving the store from another computer? After step 2, drag your backup file onto <code>restore.bat</code> in the same folder.</p>'
+        . '</main></body></html>';
+    exit;
 }
 
 /** Escape text for HTML. Every value printed in a page goes through this. */

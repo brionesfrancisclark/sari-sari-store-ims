@@ -25,7 +25,8 @@ Approved on 2026-11-25. Every development phase follows this design; if the desi
   - PHP shows error details in the browser → the app hides them and logs them to `storage/logs/php-errors.log`.
   - MariaDB `root` has no password → the app uses its own database user, `sarisari_app`, which can only read and write the store database.
   - PHP's GD image library is off → uploaded images are checked by content on the server, and the browser shrinks large photos before uploading.
-- Database changes ship as files in `database/migrations`. `tools/install-db.php` applies the ones a database has not had yet and keeps all data. Automated tests run against a separate `sarisari_test` database (set by the `SARISARI_DB_NAME` environment variable), never the real one.
+- Database changes ship as files in `database/migrations`. `tools/install-db.php` applies the ones a database has not had yet and keeps all data. A database made without it (e.g. `schema.sql` imported in phpMyAdmin) has no record of updates: install-db then checks one column each update adds (`migration_present()`) and records those instead of re-running them, so **every new migration needs its marker there**.
+- **Moving computers / GitHub:** `app/config.php` (database password), `storage/` data and `uploads/products` are never committed (`.gitignore`); `app/config.example.php` is. On a new computer `tools/setup.bat` runs install-db, which first creates `app/config.php` with a random password when it is missing (the browser shows a "Set up this computer first" page until then). Data moves as one zip from `tools/backup.bat` (mysqldump `database.sql` + `photos/` + `backup-info.txt`, written with Phar so no zip extension is needed) and `tools/restore.bat` (asks for YES, makes a safety backup, drops and recreates the database, loads the dump with `USE`/`CREATE DATABASE` lines removed and `mysql --one-database`, checks the tables arrived, runs install-db for missing updates, copies photos; refuses backups from a newer system version). Logic in `App\Services\BackupService`. Automated tests run against a separate `sarisari_test` database (set by the `SARISARI_DB_NAME` environment variable), never the real one.
 
 ## 1. Requirements
 
@@ -368,7 +369,7 @@ C:\xampp\htdocs\sarisari\       → http://localhost/sarisari
 │   ├── bootstrap.php           config, time zone, errors, autoloader, session, security headers
 │   ├── config.php              database credentials, store name, timeouts
 │   ├── Core/                   Database, DatabaseUnavailable, Auth, Csrf, OnceToken, Validator, FieldError, AlreadySaved, Money, helpers
-│   ├── Services/               CategoryService, ProductService, ProductImages, InventoryService, StaleStock, RestockService, Sales, Report
+│   ├── Services/               CategoryService, ProductService, ProductImages, InventoryService, StaleStock, RestockService, Sales, Report, BackupService
 │   └── Views/                  layout (header, nav, footer), partials, components, icons
 ├── database/                   ── blocked ──
 │   ├── schema.sql              the full current design: tables, keys, constraints
@@ -377,10 +378,14 @@ C:\xampp\htdocs\sarisari\       → http://localhost/sarisari
 ├── docs/                       ── blocked ──
 │   └── PLAN.md                 this plan
 ├── storage/                    ── blocked ──
+│   ├── backups/                backup zips from tools/backup.bat (not in git)
 │   ├── logs/                   php-errors.log
 │   └── sessions/               login sessions
 └── tools/                      ── blocked; run from the command line ──
-    ├── install-db.php          creates the database, its user, tables and categories
+    ├── setup.bat               first run on a computer: makes app/config.php if missing, then install-db
+    ├── install-db.php          creates the database, its user, tables and categories (or applies updates)
+    ├── backup.bat / backup.php      all records + photos in one zip in storage/backups
+    ├── restore.bat / restore.php    loads such a zip on this computer (asks first, keeps a safety backup)
     ├── reset-password.php      sets a temporary password (store PC only)
     ├── reset-password.bat      the same, by double-clicking
     └── check-inventory.php

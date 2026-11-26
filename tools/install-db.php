@@ -6,13 +6,16 @@ declare(strict_types=1);
  * Sets up or updates the store database on this computer. Safe to run at any time:
  * existing data is never deleted.
  *
+ *   0. No app/config.php yet (a copy from GitHub never has one: it holds the database password)?
+ *      Makes it from app/config.example.php, with a new random password for this computer.
  *   1. Creates the database and the app's own MariaDB user (password from app/config.php).
  *      The user can only read and write the store's data, nothing else.
  *   2. New database: creates the tables (database/schema.sql) and the default categories
  *      (database/seed.sql). Existing database: applies the updates in database/migrations
  *      that it has not had yet.
  *
- * Start MySQL in the XAMPP Control Panel first, then run this in the project folder:
+ * Start MySQL in the XAMPP Control Panel first, then double-click tools\setup.bat, or run this
+ * in the project folder:
  *     C:\xampp\php\php.exe tools\install-db.php
  * If your MariaDB root account has a password, add:  --root-password=YOUR_PASSWORD
  */
@@ -20,6 +23,18 @@ declare(strict_types=1);
 if (PHP_SAPI !== 'cli') {
     http_response_code(404);
     exit;
+}
+
+$configFile = dirname(__DIR__) . '/app/config.php';
+if (!is_file($configFile)) {
+    $example = (string) @file_get_contents(dirname(__DIR__) . '/app/config.example.php');
+    $replaced = 0;
+    $settings = str_replace("'password' => '',", "'password' => '" . bin2hex(random_bytes(16)) . "',", $example, $replaced);
+    if ($replaced !== 1 || file_put_contents($configFile, $settings) === false) {
+        fwrite(STDERR, "Error: could not create app/config.php. Copy app/config.example.php to app/config.php and set db.password.\n");
+        exit(1);
+    }
+    echo "Created app/config.php with a new database password for this computer.\n";
 }
 
 require dirname(__DIR__) . '/app/bootstrap.php';
@@ -88,6 +103,20 @@ if ($present === []) {
     echo "Created {$created} tables and the default categories.\n";
 } elseif (count($present) === count(APP_TABLES)) {
     $applied = $pdo->query('SELECT version FROM schema_migrations')->fetchAll(PDO::FETCH_COLUMN);
+    if ($applied === []) {
+        // Tables but no record of updates: the database was made some other way, e.g. schema.sql
+        // imported in phpMyAdmin. Record the updates its tables already have instead of re-running them.
+        foreach ($migrations as $file) {
+            $version = basename($file, '.sql');
+            if (migration_present($pdo, $name, $version)) {
+                mark_applied($pdo, $version);
+                $applied[] = $version;
+            }
+        }
+        if ($applied !== []) {
+            echo 'Recorded ' . count($applied) . " database updates the tables already have (the database was made without this tool).\n";
+        }
+    }
     $pending = array_values(array_filter(
         $migrations,
         static fn (string $file): bool => !in_array(basename($file, '.sql'), $applied, true)
@@ -115,6 +144,29 @@ function run_sql_file(PDO $pdo, string $file): void
             $pdo->exec($statement);
         }
     }
+}
+
+/**
+ * Whether the tables already have what a database update adds: one thing each update creates.
+ * A new file in database/migrations needs its entry here too.
+ */
+function migration_present(PDO $pdo, string $database, string $version): bool
+{
+    $markers = [
+        '0001_product_images_and_purchase_price' => ['products', 'image_path'],
+        '0002_stock_in_out_and_directions' => ['restocks', 'purchased_on'],
+        '0003_sale_notes_and_unit_cost' => ['sales', 'notes'],
+        '0004_theme_and_password_recovery' => ['admin', 'theme'],
+        '0005_customers_utang_payments_expenses' => ['sales', 'customer_id'],
+        '0006_cigarettes_category' => ['products', 'brand'],
+    ];
+    if (!isset($markers[$version])) {
+        return false;
+    }
+    [$table, $column] = $markers[$version];
+    $found = $pdo->prepare('SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = ? AND table_name = ? AND column_name = ?');
+    $found->execute([$database, $table, $column]);
+    return (int) $found->fetchColumn() === 1;
 }
 
 function mark_applied(PDO $pdo, string $version): void

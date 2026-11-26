@@ -15,7 +15,7 @@ final class DatabaseUnavailable extends RuntimeException
         $code = (int) $e->getCode();
         $message = in_array($code, [1044, 1045, 1049], true)
             ? 'The store database is not set up on this computer, or its password does not match '
-                . 'app/config.php. In the project folder, run: C:\xampp\php\php.exe tools\install-db.php'
+                . 'app/config.php. Double-click setup.bat in the system\'s tools folder (MySQL must be running), then reload this page.'
             : 'Cannot reach the database. Open the XAMPP Control Panel, start MySQL, then reload this page.';
 
         return new self($message, $code, $e);
