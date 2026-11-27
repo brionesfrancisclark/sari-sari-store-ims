@@ -3016,6 +3016,43 @@ tr.is-voided td {
     background: var(--surface-muted);
 }
 
+/* Return items: small quantity boxes in the table. */
+.return-table .input-sm {
+    width: 4.5em;
+    margin-left: auto;
+    text-align: right;
+}
+
+@media (max-width: 639px) {
+    .return-table .input-sm {
+        width: 3.5em;
+    }
+}
+
+/* Backups: the status of the latest backup. */
+.backup-status {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px 24px;
+    align-items: center;
+}
+
+.backup-status .stat-value {
+    font-size: 1.15rem;
+}
+
+.code-line {
+    display: block;
+    overflow-x: auto;
+    padding: 8px 10px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.9rem;
+    white-space: nowrap;
+    background: var(--surface-muted);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-sm);
+}
+
 @media print {
     .receipt {
         max-width: 80mm;

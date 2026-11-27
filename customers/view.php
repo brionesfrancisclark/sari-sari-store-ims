@@ -53,6 +53,9 @@ require APP_ROOT . '/app/Views/layout/header.php';
     <dl class="stats">
         <div><dt>Total borrowed</dt><dd><?= e(Money::format($customer['borrowed'])) ?></dd></div>
         <div><dt>Total paid</dt><dd><?= e(Money::format($customer['paid'])) ?></dd></div>
+        <?php if ($customer['returned'] > 0): ?>
+            <div><dt>Taken off by returns</dt><dd><?= e(Money::format($customer['returned'])) ?></dd></div>
+        <?php endif; ?>
         <div><dt>Balance (utang)</dt><dd class="<?= $balance > 0 ? 'text-danger' : '' ?>"><?= e(Money::format($balance)) ?></dd></div>
         <div><dt>Open utang</dt><dd><?= number_format($openCount) ?></dd></div>
     </dl>
@@ -98,7 +101,8 @@ require APP_ROOT . '/app/Views/layout/header.php';
                                         <a class="nowrap" href="<?= e(url('sales/view.php?id=' . (int) $item['id'])) ?>"><?= e(sale_number((int) $item['id'], 'credit')) ?></a></span></span>
                             </div>
                         </td>
-                        <td class="num"><?= number_format((int) $item['quantity']) ?> <span class="muted"><?= e($item['unit']) ?></span></td>
+                        <td class="num"><?= number_format((int) $item['quantity']) ?> <span class="muted"><?= e($item['unit']) ?></span>
+                            <?php if ((int) $item['returned_qty'] > 0): ?><span class="product-meta"><?= number_format((int) $item['returned_qty']) ?> returned</span><?php endif; ?></td>
                         <td class="num hide-sm"><?= e(Money::format(Money::fromDecimal($item['unit_price']))) ?></td>
                         <td class="num<?= $voided ? ' strike muted' : '' ?>"><?= e(Money::format(Money::fromDecimal($item['line_total']))) ?></td>
                         <td class="hide-sm"><a href="<?= e(url('sales/view.php?id=' . (int) $item['id'])) ?>"><?= e(sale_number((int) $item['id'], 'credit')) ?></a></td>
@@ -131,6 +135,7 @@ require APP_ROOT . '/app/Views/layout/header.php';
                     <th scope="col" class="hide-sm">Date</th>
                     <th scope="col" class="num">Amount</th>
                     <th scope="col" class="num hide-sm">Paid</th>
+                    <th scope="col" class="num hide-sm">Returned</th>
                     <th scope="col" class="num">Balance</th>
                     <th scope="col">Status</th>
                     <th scope="col" class="row-actions"><span class="sr-only">Receipt</span></th>
@@ -144,6 +149,7 @@ require APP_ROOT . '/app/Views/layout/header.php';
                         <td class="nowrap hide-sm"><?= e(format_datetime($u['created_at'], 'M j, Y g:i A')) ?></td>
                         <td class="num<?= $u['payment_status'] === 'voided' ? ' strike muted' : '' ?>"><?= e(Money::format(Money::fromDecimal($u['total_amount']))) ?></td>
                         <td class="num hide-sm"><?= e(Money::format($u['paid'])) ?></td>
+                        <td class="num hide-sm"><?= $u['credited'] > 0 ? e(Money::format($u['credited'])) : '<span class="muted">—</span>' ?></td>
                         <td class="num"><strong><?= e(Money::format($u['remaining'])) ?></strong></td>
                         <td><?= utang_status_badge($u['payment_status']) ?></td>
                         <td class="row-actions"><a class="btn btn-link btn-sm" href="<?= e(url('receipts/sale.php?id=' . (int) $u['id'])) ?>" aria-label="Receipt for <?= e(sale_number((int) $u['id'], 'credit')) ?>"><?= icon('print') ?><span class="hide-sm">Receipt</span></a></td>

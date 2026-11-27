@@ -16,8 +16,9 @@ use PDOException;
  * A customer's figures are always added up from the records, never stored:
  *   borrowed = total of their utang (sales of type credit) that are not voided
  *   paid     = total of their payments that are not voided
- *   balance  = borrowed − paid
- * Each utang has its own balance too: its total − the parts of payments applied to it.
+ *   returned = what returns took off their utang (credit_amount; see ReturnService)
+ *   balance  = borrowed − paid − returned
+ * Each utang has its own balance too: its total − the parts of payments applied to it − its returns.
  */
 final class CustomerService
 {
@@ -32,6 +33,8 @@ final class CustomerService
                    WHERE s.customer_id = c.id AND s.type = 'credit' AND s.status = 'completed'), 0) AS borrowed,
         COALESCE((SELECT SUM(p.amount) FROM customer_payments p
                    WHERE p.customer_id = c.id AND p.status = 'recorded'), 0) AS paid,
+        COALESCE((SELECT SUM(r.credit_amount) FROM sale_returns r JOIN sales s ON s.id = r.sale_id
+                   WHERE s.customer_id = c.id AND s.status = 'completed'), 0) AS returned,
         (SELECT COUNT(*) FROM sales s WHERE s.customer_id = c.id AND s.type = 'credit' AND s.status = 'completed') AS utang_count,
         GREATEST(COALESCE((SELECT MAX(s.created_at) FROM sales s WHERE s.customer_id = c.id), c.created_at),
                  COALESCE((SELECT MAX(p.created_at) FROM customer_payments p WHERE p.customer_id = c.id), c.created_at)) AS last_activity";
@@ -58,13 +61,13 @@ final class CustomerService
             $where[] = $text;
         }
         $where[] = match ($filters['status'] ?? 'all') {
-            'owing' => 't.borrowed - t.paid > 0',
-            'paid' => 't.borrowed > 0 AND t.borrowed - t.paid = 0',
+            'owing' => 't.borrowed - t.paid - t.returned > 0',
+            'paid' => 't.borrowed > 0 AND t.borrowed - t.paid - t.returned = 0',
             'none' => 't.borrowed = 0',
             default => '1 = 1',
         };
         $order = match ($filters['sort'] ?? 'name') {
-            'balance' => 't.borrowed - t.paid DESC, t.name',
+            'balance' => 't.borrowed - t.paid - t.returned DESC, t.name',
             'recent' => 't.last_activity DESC, t.name',
             'oldest' => 't.created_at, t.id',
             default => 't.name',
@@ -104,7 +107,12 @@ final class CustomerService
             "SELECT COALESCE(SUM(amount), 0) FROM customer_payments WHERE customer_id = :id AND status = 'recorded'",
             ['id' => $id]
         ));
-        return $borrowed - $paid;
+        $returned = Money::fromDecimal((string) Database::value(
+            "SELECT COALESCE(SUM(r.credit_amount), 0) FROM sale_returns r JOIN sales s ON s.id = r.sale_id
+              WHERE s.customer_id = :id AND s.status = 'completed'",
+            ['id' => $id]
+        ));
+        return $borrowed - $paid - $returned;
     }
 
     /** Locks the customer's row for the rest of the transaction (so balances are read and changed one at a time). */
@@ -174,16 +182,17 @@ final class CustomerService
     /**
      * Totals for the utang overview.
      *
-     * @return array{customers: int, owing: int, paid_up: int, receivables: int, borrowed: int, payments: int}
+     * @return array{customers: int, owing: int, paid_up: int, receivables: int, borrowed: int, payments: int, returned: int}
      */
     public static function stats(): array
     {
         $rows = Database::rows('SELECT ' . self::TOTALS_SQL . ' FROM customers c');
-        $stats = ['customers' => count($rows), 'owing' => 0, 'paid_up' => 0, 'receivables' => 0, 'borrowed' => 0, 'payments' => 0];
+        $stats = ['customers' => count($rows), 'owing' => 0, 'paid_up' => 0, 'receivables' => 0, 'borrowed' => 0, 'payments' => 0, 'returned' => 0];
         foreach ($rows as $row) {
             $row = self::withMoney($row);
             $stats['borrowed'] += $row['borrowed'];
             $stats['payments'] += $row['paid'];
+            $stats['returned'] += $row['returned'];
             $stats['receivables'] += $row['balance'];
             if ($row['balance'] > 0) {
                 $stats['owing']++;
@@ -241,6 +250,7 @@ final class CustomerService
         return array_map(self::withUtangStatus(...), Database::rows(
             "SELECT si.id AS item_id, si.product_id, si.quantity, si.unit_price, si.line_total, si.line_cost,
                     p.name AS product_name, p.unit, p.image_path, p.image_url,
+                    (SELECT COALESCE(SUM(ri.quantity), 0) FROM sale_return_items ri WHERE ri.sale_item_id = si.id) AS returned_qty,
                     s.id, s.total_amount, s.status, s.created_at, " . self::PAID_SQL . "
                FROM sale_items si
                JOIN sales s ON s.id = si.sale_id
@@ -265,11 +275,12 @@ final class CustomerService
     }
 
     /**
-     * An account statement: the balance before $from, then every utang and payment up to $to in
-     * order with the running balance, and the balance at the end. Voided records are left out.
+     * An account statement: the balance before $from, then every utang, payment and return up to $to
+     * in order with the running balance, and the balance at the end. Voided records are left out.
+     * A return's amount is what it took off the utang (its credit); a cash refund is shown with it.
      * Null dates mean from the first record / up to now.
      *
-     * @return array{opening: int, closing: int, borrowed: int, paid: int, entries: list<array>}
+     * @return array{opening: int, closing: int, borrowed: int, paid: int, returned: int, entries: list<array>}
      */
     public static function statement(int $customerId, ?string $from, ?string $to): array
     {
@@ -285,7 +296,12 @@ final class CustomerService
               WHERE customer_id = :id AND status = 'recorded' AND created_at < :from",
             ['id' => $customerId, 'from' => $fromAt]
         ));
-        $opening = $borrowedBefore - $paidBefore;
+        $returnedBefore = Money::fromDecimal((string) Database::value(
+            "SELECT COALESCE(SUM(r.credit_amount), 0) FROM sale_returns r JOIN sales s ON s.id = r.sale_id
+              WHERE s.customer_id = :id AND s.status = 'completed' AND r.created_at < :from",
+            ['id' => $customerId, 'from' => $fromAt]
+        ));
+        $opening = $borrowedBefore - $paidBefore - $returnedBefore;
 
         $entries = [];
         foreach (Database::rows(
@@ -306,23 +322,39 @@ final class CustomerService
             $entries[] = ['kind' => 'payment', 'id' => (int) $payment['id'], 'at' => $payment['created_at'], 'notes' => $payment['notes'],
                 'amount' => Money::fromDecimal($payment['amount']), 'allocations' => PaymentService::allocations((int) $payment['id'])];
         }
-        // Oldest first; at the same second an utang comes before a payment made on it.
-        usort($entries, static fn (array $a, array $b): int => [$a['at'], $a['kind'] === 'payment', $a['id']]
-            <=> [$b['at'], $b['kind'] === 'payment', $b['id']]);
+        foreach (Database::rows(
+            "SELECT r.id, r.sale_id, r.credit_amount, r.refund_amount, r.reason, r.notes, r.created_at
+               FROM sale_returns r JOIN sales s ON s.id = r.sale_id
+              WHERE s.customer_id = :id AND s.status = 'completed'
+                AND r.created_at >= :from AND r.created_at < :to + INTERVAL 1 DAY",
+            ['id' => $customerId, 'from' => $fromAt, 'to' => $toAt]
+        ) as $return) {
+            $entries[] = ['kind' => 'return', 'id' => (int) $return['id'], 'at' => $return['created_at'], 'notes' => $return['notes'],
+                'sale_id' => (int) $return['sale_id'], 'reason' => $return['reason'],
+                'amount' => Money::fromDecimal($return['credit_amount']), 'refund' => Money::fromDecimal($return['refund_amount']),
+                'items' => ReturnService::items((int) $return['id'])];
+        }
+        // Oldest first; at the same second an utang comes before a payment or return made on it.
+        $order = ['utang' => 0, 'payment' => 1, 'return' => 2];
+        usort($entries, static fn (array $a, array $b): int => [$a['at'], $order[$a['kind']], $a['id']]
+            <=> [$b['at'], $order[$b['kind']], $b['id']]);
 
         $balance = $opening;
-        $borrowed = $paid = 0;
+        $borrowed = $paid = $returned = 0;
         foreach ($entries as &$entry) {
             if ($entry['kind'] === 'utang') {
                 $balance += $entry['amount'];
                 $borrowed += $entry['amount'];
-            } else {
+            } elseif ($entry['kind'] === 'payment') {
                 $balance -= $entry['amount'];
                 $paid += $entry['amount'];
+            } else {
+                $balance -= $entry['amount'];
+                $returned += $entry['amount'];
             }
             $entry['balance'] = $balance;
         }
-        return ['opening' => $opening, 'closing' => $balance, 'borrowed' => $borrowed, 'paid' => $paid, 'entries' => $entries];
+        return ['opening' => $opening, 'closing' => $balance, 'borrowed' => $borrowed, 'paid' => $paid, 'returned' => $returned, 'entries' => $entries];
     }
 
     public const UTANG_STATUSES = ['open' => 'Not fully paid', 'unpaid' => 'Unpaid', 'partial' => 'Partly paid', 'paid' => 'Paid', 'voided' => 'Voided', 'all' => 'All utang'];
@@ -340,12 +372,12 @@ final class CustomerService
         $where = ['1 = 1'];
         $params = [];
         $where[] = match ($filters['status'] ?? 'open') {
-            'unpaid' => "t.status = 'completed' AND t.paid_amount = 0",
-            'partial' => "t.status = 'completed' AND t.paid_amount > 0 AND t.paid_amount < t.total_amount",
-            'paid' => "t.status = 'completed' AND t.paid_amount >= t.total_amount",
+            'unpaid' => "t.status = 'completed' AND t.paid_amount = 0 AND t.paid_amount + t.credited_amount < t.total_amount",
+            'partial' => "t.status = 'completed' AND t.paid_amount > 0 AND t.paid_amount + t.credited_amount < t.total_amount",
+            'paid' => "t.status = 'completed' AND t.paid_amount + t.credited_amount >= t.total_amount",
             'voided' => "t.status = 'voided'",
             'all' => '1 = 1',
-            default => "t.status = 'completed' AND t.paid_amount < t.total_amount",
+            default => "t.status = 'completed' AND t.paid_amount + t.credited_amount < t.total_amount",
         };
         if (($filters['from'] ?? null) !== null) {
             $where[] = 't.created_at >= :from';
@@ -367,7 +399,7 @@ final class CustomerService
         }
         $order = match ($filters['sort'] ?? 'newest') {
             'oldest' => 't.created_at, t.id',
-            'balance' => "(CASE WHEN t.status = 'completed' THEN t.total_amount - t.paid_amount ELSE 0 END) DESC, t.created_at",
+            'balance' => "(CASE WHEN t.status = 'completed' THEN t.total_amount - t.paid_amount - t.credited_amount ELSE 0 END) DESC, t.created_at",
             'amount' => 't.total_amount DESC, t.created_at DESC',
             default => 't.created_at DESC, t.id DESC',
         };
@@ -376,7 +408,7 @@ final class CustomerService
         $whereSql = implode(' AND ', $where);
         $total = (int) Database::value("SELECT COUNT(*) FROM {$from} WHERE {$whereSql}", $params);
         $remaining = Money::fromDecimal((string) Database::value(
-            "SELECT COALESCE(SUM(t.total_amount - t.paid_amount), 0) FROM {$from} WHERE {$whereSql} AND t.status = 'completed'",
+            "SELECT COALESCE(SUM(t.total_amount - t.paid_amount - t.credited_amount), 0) FROM {$from} WHERE {$whereSql} AND t.status = 'completed'",
             $params
         ));
         $rows = Database::rows(
@@ -396,7 +428,7 @@ final class CustomerService
         return self::withUtangStatus(Database::row(
             'SELECT s.total_amount, s.status, ' . self::PAID_SQL . ' FROM sales s WHERE s.id = :id',
             ['id' => $saleId]
-        ) ?? ['total_amount' => '0', 'status' => 'voided', 'paid_amount' => '0']);
+        ) ?? ['total_amount' => '0', 'status' => 'voided', 'paid_amount' => '0', 'credited_amount' => '0']);
     }
 
     /** @return array{unpaid: int, partial: int, paid: int, voided: int} how many utang are in each state */
@@ -411,19 +443,29 @@ final class CustomerService
         return $counts;
     }
 
-    /** What has been paid on utang s (payments not voided), for SELECT lists. */
+    /**
+     * What has been paid on utang s (payments not voided), and what returns took off it
+     * (credited_amount), for SELECT lists.
+     */
     public const PAID_SQL = "COALESCE((SELECT SUM(a.amount) FROM payment_allocations a
                        JOIN customer_payments cp ON cp.id = a.payment_id AND cp.status = 'recorded'
-                      WHERE a.sale_id = s.id), 0) AS paid_amount";
+                      WHERE a.sale_id = s.id), 0) AS paid_amount,
+                    COALESCE((SELECT SUM(sr.credit_amount) FROM sale_returns sr WHERE sr.sale_id = s.id), 0) AS credited_amount";
 
-    /** Adds paid, remaining (centavos) and payment_status (unpaid, partial, paid, voided) to an utang row. */
+    /**
+     * Adds paid, credited (taken off by returns), remaining (centavos) and payment_status (unpaid,
+     * partial, paid, voided) to an utang row. An utang settled by payments and returns is paid.
+     */
     public static function withUtangStatus(array $row): array
     {
         $total = Money::fromDecimal((string) $row['total_amount']);
         $paid = Money::fromDecimal((string) $row['paid_amount']);
+        $credited = Money::fromDecimal((string) ($row['credited_amount'] ?? '0'));
+        $remaining = $total - $paid - $credited;
         $row['paid'] = $paid;
-        $row['remaining'] = $row['status'] === 'voided' ? 0 : $total - $paid;
-        $row['payment_status'] = $row['status'] === 'voided' ? 'voided' : ($paid === 0 ? 'unpaid' : ($paid >= $total ? 'paid' : 'partial'));
+        $row['credited'] = $credited;
+        $row['remaining'] = $row['status'] === 'voided' ? 0 : $remaining;
+        $row['payment_status'] = $row['status'] === 'voided' ? 'voided' : ($remaining <= 0 ? 'paid' : ($paid === 0 ? 'unpaid' : 'partial'));
         return $row;
     }
 
@@ -431,7 +473,8 @@ final class CustomerService
     {
         $row['borrowed'] = Money::fromDecimal((string) $row['borrowed']);
         $row['paid'] = Money::fromDecimal((string) $row['paid']);
-        $row['balance'] = $row['borrowed'] - $row['paid'];
+        $row['returned'] = Money::fromDecimal((string) ($row['returned'] ?? '0'));
+        $row['balance'] = $row['borrowed'] - $row['paid'] - $row['returned'];
         return $row;
     }
 

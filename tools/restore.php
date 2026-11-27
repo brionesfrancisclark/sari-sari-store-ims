@@ -6,10 +6,12 @@ declare(strict_types=1);
  * Replaces ALL of this computer's store data with a backup made by tools\backup.bat (an older
  * .sql backup from storage\backups works too). Used to move the store to another computer.
  *
+ *   0. Checks the backup first: it must open, hold the store's tables and match its checksum.
  *   1. Makes a safety backup of the data already on this computer (storage\backups\...-before-restore.zip).
  *   2. Empties the database and loads the backup into it.
  *   3. Applies the database updates the backup does not have yet (as tools\install-db.php does).
  *   4. Copies the backup's product photos into uploads\products.
+ *   5. Runs the record checks of the Capital report on the restored data and shows the result.
  *
  * Drag the backup file onto tools\restore.bat, or run this in the project folder:
  *     C:\xampp\php\php.exe tools\restore.php "D:\sarisari-backup-20261126-101500.zip"
@@ -18,6 +20,7 @@ declare(strict_types=1);
  */
 
 use App\Services\BackupService;
+use App\Services\ReportService;
 
 if (PHP_SAPI !== 'cli') {
     http_response_code(404);
@@ -55,14 +58,15 @@ function stop(string $message, int $code = 1): never
 
 // ---------- Which backup ----------
 if ($path === null) {
-    $files = array_merge(glob(APP_ROOT . '/' . BackupService::FOLDER . '/*.zip') ?: [], glob(APP_ROOT . '/' . BackupService::FOLDER . '/*.sql') ?: []);
+    $files = array_merge(glob(BackupService::folder() . '/*.zip') ?: [], glob(BackupService::folder() . '/*.sql') ?: []);
     usort($files, static fn (string $a, string $b): int => filemtime($b) <=> filemtime($a));
     if ($files === []) {
         stop("There are no backups in storage\\backups. Drag a backup file onto tools\\restore.bat instead.");
     }
     echo "Backups on this computer (newest first):\n";
     foreach ($files as $i => $file) {
-        printf("  %d. %s  (%s, %s KB)\n", $i + 1, basename($file), date('M j, Y g:i A', filemtime($file)), number_format(filesize($file) / 1024, 1));
+        $kind = preg_match(BackupService::FILE_NAME, basename($file), $m) === 1 ? BackupService::KINDS[($m[3] ?? '') === '' ? 'manual' : $m[3]] : 'Older backup';
+        printf("  %d. %s  (%s, %s KB, %s)\n", $i + 1, basename($file), date('M j, Y g:i A', filemtime($file)), number_format(filesize($file) / 1024, 1), $kind);
     }
     $choice = ask("\nType the number of the backup to restore (or just press Enter to cancel): ");
     if (!ctype_digit($choice) || !isset($files[(int) $choice - 1])) {
@@ -72,10 +76,13 @@ if ($path === null) {
 }
 
 try {
-    $backup = BackupService::open($path);
+    $backup = BackupService::open($path);   // refuses a file that is not a store backup, or is damaged
 } catch (Throwable $e) {
-    stop($e->getMessage());
+    stop($e->getMessage() . "\nNothing was changed.");
 }
+echo str_contains($backup['info'], 'Checksum:')
+    ? "Checked: the backup is complete and undamaged (its checksum matches).\n"
+    : "Note: this backup was made by an older version, without a checksum, so it could not be checked for damage.\n";
 $cleanup = static function () use ($backup): void {
     if (is_file($backup['sql'])) {
         unlink($backup['sql']);   // the cleaned temporary copy
@@ -125,7 +132,7 @@ if (strtoupper(ask('Type YES to continue: ')) !== 'YES') {
 $safety = null;
 if ($tables > 0) {
     try {
-        $safety = BackupService::create('-before-restore');
+        $safety = BackupService::make('before-restore');
         echo "\nSafety backup of the current data: " . str_replace('/', DIRECTORY_SEPARATOR, $safety) . "\n";
     } catch (Throwable $e) {
         $cleanup();
@@ -175,3 +182,14 @@ echo "\nRestored: {$products} products, {$customers} customers, {$sales} sales, 
 echo $username !== false
     ? "Log in as '{$username}' with the password used on the computer the backup came from.\n"
     : "The backup has no admin account yet: open the system in a browser to create one.\n";
+
+// ---------- 5. Record checks on the restored data ----------
+try {
+    App\Core\Database::disconnect();   // the connection opened for the safety backup saw the old database
+    $failed = array_keys(array_filter(ReportService::consistencyChecks(), static fn (bool $passed): bool => !$passed));
+    echo $failed === []
+        ? "Record checks: all passed.\n"
+        : "Record checks that FAILED (see the Capital report in the browser):\n  - " . implode("\n  - ", $failed) . "\n";
+} catch (Throwable $e) {
+    echo 'The record checks could not run: ' . $e->getMessage() . "\n";
+}

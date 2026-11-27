@@ -27,6 +27,12 @@ final class Database
         return self::$pdo ??= self::connect();
     }
 
+    /** Closes the connection; the next query opens a new one (e.g. after tools/restore.php reloaded the database). */
+    public static function disconnect(): void
+    {
+        self::$pdo = null;
+    }
+
     /** Run a statement with its values. Integers are sent as numbers, everything else as text. */
     public static function run(string $sql, array $params = []): PDOStatement
     {

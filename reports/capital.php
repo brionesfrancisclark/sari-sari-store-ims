@@ -50,9 +50,10 @@ require APP_ROOT . '/app/Views/layout/header.php';
                 <td class="num"><?= e(Money::format($flow['start'])) ?></td></tr>
             <tr><th scope="row">+ Opening stock entered with new products</th><td class="num"><?= e(Money::format($flow['opening'])) ?></td></tr>
             <tr><th scope="row">+ Stock purchases (stock in, after voids)</th><td class="num"><?= e(Money::format($flow['purchases'])) ?></td></tr>
-            <tr><th scope="row">− Cost of goods sold or taken on utang (after voids)</th><td class="num"><?= e(Money::format($flow['cogs'])) ?></td></tr>
-            <tr><th scope="row">− Stock losses (stock out and count adjustments)</th><td class="num"><?= e(Money::format($flow['losses'])) ?></td></tr>
+            <tr><th scope="row">− Cost of goods sold or taken on utang (after voids and returns)</th><td class="num"><?= e(Money::format($flow['cogs'])) ?></td></tr>
+            <tr><th scope="row">− Stock losses (stock out, count adjustments, damaged returns)</th><td class="num"><?= e(Money::format($flow['losses'])) ?></td></tr>
             <tr><th scope="row">± Purchase price changes</th><td class="num"><?= e(($flow['revaluation'] > 0 ? '+' : '') . Money::format($flow['revaluation'])) ?></td></tr>
+            <tr><th scope="row">± Repacks (cost moved between products; always ₱0.00 in total)</th><td class="num"><?= e(Money::format($flow['repacks'])) ?></td></tr>
             <tr class="flow-total"><th scope="row">= Cost of inventory <?= $isAllTime || $period->to === date('Y-m-d') ? 'now' : 'at the end of ' . e(format_datetime($period->to, 'M j, Y')) ?></th>
                 <td class="num"><?= e(Money::format($flow['end'])) ?></td></tr>
         </tbody>

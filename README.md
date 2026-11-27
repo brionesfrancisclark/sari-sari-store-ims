@@ -7,11 +7,15 @@ cash-basis profit reports. One admin account. PHP 8 + MariaDB on XAMPP; no frame
 
 - Products and categories (including Cigarettes with brand, variant and pack/carton packaging), photos, barcodes
 - Stock in, stock out, count adjustments and a full stock history with weighted-average cost
+- Repack (tingi): open a pack, box or sack and sell the pieces, sticks or kilos, with the cost moved along
 - Cash sales (POS) with receipts
+- Returns: some items or part of a quantity from a cash sale or an utang, with cash refunds or credit on the utang;
+  resalable items go back to stock, damaged ones are recorded as a stock loss
 - Customers with one continuous utang ledger each, partial or full payments split across their utang,
   account statements, and receipts for cash sales, utang and payments
 - Cash-basis reports: money received, cost of goods sold, gross and net profit, receivables, expenses
 - Dashboard, light and dark theme, phone-friendly pages
+- Backups: automatic daily backups, a Backups page to make and download them, warnings when a backup is overdue or failed
 
 ## Setup on a new computer (Windows + XAMPP)
 
@@ -43,6 +47,24 @@ photos in `uploads\products`, not in the code. Move them with a backup:
 
 Run `backup.bat` regularly and keep a copy away from the store computer: a backup that stays on the
 computer is lost with it.
+
+## Automatic backups
+
+- **Once:** double-click **`tools\schedule-backup.bat`**. Windows Task Scheduler then makes a backup every day at
+  8:00 PM (or the time given: `schedule-backup.bat 21:30`), and 10 minutes after logging on if the computer was off
+  at that time. `tools\unschedule-backup.bat` turns it off.
+- The dashboard also makes one when the system is opened and the last backup is more than a day old.
+- **Backups** in the menu shows the last successful backup, lists every copy with a Download button, and can make
+  one at once. A red warning appears on every page when there is no backup for 3 days or the last one failed.
+- The newest 14 automatic backups are kept (`backup.keep_auto` in `app\config.php`); backups made by hand are never
+  removed. Set `backup.copy_to` to also save every backup on a USB drive or in a Google Drive folder.
+- Every backup is read back and checked when it is made (a checksum is saved with it), and `restore.bat` refuses a
+  damaged file before changing anything.
+
+## Tests
+
+`C:\xampp\php\php.exe tests\run.php` runs the automated tests of returns, repacks and backups against a separate
+`sarisari_test` database (created fresh each time; the store's data is never touched).
 
 ## When something goes wrong
 

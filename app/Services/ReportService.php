@@ -15,6 +15,8 @@ use DateTimeImmutable;
  * cash sales and utang payments. Goods taken on utang count when they are paid.
  * Goods released (salesTotals, productSales...): every completed sale line, cash or utang, so they
  * show what moved: units, value at selling price (Σ line_total) and its saved cost (Σ line_cost).
+ * Returned items (Phase 10) come off these on the day they were returned, so a past period never
+ * changes because of a later return.
  * Capital figures come from the stock ledger (stock_movements), the record of every peso of
  * stock value that came in or went out.
  */
@@ -42,18 +44,22 @@ final class ReportService
         'payments' => 0, 'payment_count' => 0, 'payment_cost' => 0,
         'received' => 0, 'cogs' => 0, 'gross' => 0, 'expenses' => 0, 'net' => 0,
         'utang' => 0, 'utang_count' => 0, 'utang_cost' => 0,
+        'refunds' => 0, 'refund_count' => 0, 'return_cost' => 0, 'utang_returned' => 0,
     ];
 
     /**
      * Money received in a period and the profit on it (cash basis):
      *   cash_sales  = completed cash sales made in the period        (cost: their saved cost, cash_cost)
      *   payments    = utang payments received in the period          (cost: their saved cost portions)
-     *   received    = cash_sales + payments: the total cash received, which is the collected revenue
-     *   cogs        = cash_cost + payment_cost: the cost of the goods that money paid for
+     *   refunds     = cash paid back to customers for returned items, on the day of the return
+     *   received    = cash_sales + payments − refunds: the cash kept, which is the collected revenue
+     *   cogs        = cash_cost + payment_cost − return_cost: the cost of the goods that money paid for
+     *                 (return_cost: the cost of goods sold that returns took back, see ReturnService)
      *   gross       = received − cogs                                (collected gross profit)
      *   expenses    = operating expenses dated in the period
      *   net         = gross − expenses                               (net profit)
-     * utang (goods taken on utang in the period, not money yet) is reported apart and never added in.
+     * utang (goods taken on utang in the period, not money yet) is reported apart and never added in,
+     * and so is utang_returned (what returns took off customers' utang).
      *
      * @return array<string, int> keys of CASH_ZERO
      */
@@ -116,6 +122,19 @@ final class ReportService
             $add($row['period_start'], 'payment_cost', $row['cost']);
         }
         foreach (Database::rows(
+            "SELECT {$period('r.created_at')} AS period_start, SUM(r.refund_amount > 0) AS n, SUM(r.refund_amount) AS refunds,
+                    SUM(r.cost_reversed) AS cost, SUM(r.credit_amount) AS credit
+               FROM sale_returns r
+              WHERE r.created_at >= :from AND r.created_at < :to + INTERVAL 1 DAY
+              GROUP BY period_start",
+            $range
+        ) as $row) {
+            $add($row['period_start'], 'refunds', $row['refunds']);
+            $add($row['period_start'], 'refund_count', $row['n'], false);
+            $add($row['period_start'], 'return_cost', $row['cost']);
+            $add($row['period_start'], 'utang_returned', $row['credit']);
+        }
+        foreach (Database::rows(
             "SELECT {$period('spent_on')} AS period_start, SUM(amount) AS amount
                FROM expenses
               WHERE status = 'recorded' AND spent_on BETWEEN :from AND :to
@@ -126,8 +145,8 @@ final class ReportService
         }
 
         foreach ($rows as &$row) {
-            $row['received'] = $row['cash_sales'] + $row['payments'];
-            $row['cogs'] = $row['cash_cost'] + $row['payment_cost'];
+            $row['received'] = $row['cash_sales'] + $row['payments'] - $row['refunds'];
+            $row['cogs'] = $row['cash_cost'] + $row['payment_cost'] - $row['return_cost'];
             $row['gross'] = $row['received'] - $row['cogs'];
             $row['net'] = $row['gross'] - $row['expenses'];
         }
@@ -152,7 +171,7 @@ final class ReportService
 
     /**
      * Receivables: what customers owed at the end of $asOf (or now): utang made up to then minus
-     * payments received up to then, leaving out voided records.
+     * payments received and returns credited up to then, leaving out voided records.
      */
     public static function receivables(?string $asOf = null): int
     {
@@ -167,10 +186,19 @@ final class ReportService
               WHERE status = 'recorded' AND created_at < :until + INTERVAL 1 DAY",
             $until
         ));
-        return $borrowed - $paid;
+        $returned = Money::fromDecimal((string) Database::value(
+            "SELECT COALESCE(SUM(r.credit_amount), 0) FROM sale_returns r JOIN sales s ON s.id = r.sale_id
+              WHERE s.status = 'completed' AND r.created_at < :until + INTERVAL 1 DAY",
+            $until
+        ));
+        return $borrowed - $paid - $returned;
     }
 
-    /** @return array{transactions: int, units: int, products: int, sales: int, cogs: int, profit: int} */
+    /**
+     * Goods released in a period: completed sale lines, less the items returned in the period.
+     *
+     * @return array{transactions: int, units: int, products: int, sales: int, cogs: int, profit: int}
+     */
     public static function salesTotals(string $from, string $to): array
     {
         $row = Database::row(
@@ -181,6 +209,15 @@ final class ReportService
               WHERE s.status = 'completed' AND s.created_at >= :from AND s.created_at < :to + INTERVAL 1 DAY",
             self::range($from, $to)
         );
+        $returned = Database::row(
+            'SELECT COALESCE(SUM(ri.quantity), 0) AS units, COALESCE(SUM(ri.line_total), 0) AS sales, COALESCE(SUM(ri.line_cost), 0) AS cogs
+               FROM sale_return_items ri JOIN sale_returns r ON r.id = ri.return_id
+              WHERE r.created_at >= :from AND r.created_at < :to + INTERVAL 1 DAY',
+            self::range($from, $to)
+        );
+        $row['units'] = (int) $row['units'] - (int) $returned['units'];
+        $row['sales'] = Money::toDecimal(Money::fromDecimal((string) $row['sales']) - Money::fromDecimal((string) $returned['sales']));
+        $row['cogs'] = Money::toDecimal(Money::fromDecimal((string) $row['cogs']) - Money::fromDecimal((string) $returned['cogs']));
         return self::salesRow($row) + ['products' => (int) $row['products']];
     }
 
@@ -254,10 +291,12 @@ final class ReportService
 
     /**
      * How the stock value (puhunan on the shelves) changed over a period, from the ledger:
-     *   start + opening stock + purchases − cost of goods sold − stock losses ± price changes = end
+     *   start + opening stock + purchases − cost of goods sold − stock losses ± price changes ± repacks = end
+     * Cost of goods sold is after voids and returns. Repacks move value between products, so their
+     * line is zero unless the records disagree.
      * $from/$to null mean from the very first record / up to now.
      *
-     * @return array{start: int, opening: int, purchases: int, cogs: int, losses: int, revaluation: int, end: int, balanced: bool}
+     * @return array{start: int, opening: int, purchases: int, cogs: int, losses: int, revaluation: int, repacks: int, end: int, balanced: bool}
      */
     public static function capitalFlow(?string $from, ?string $to): array
     {
@@ -284,13 +323,14 @@ final class ReportService
             'start' => $start,
             'opening' => $sum('opening'),
             'purchases' => $sum('restock', 'restock_void'),
-            'cogs' => -$sum('sale', 'sale_void'),
+            'cogs' => -$sum('sale', 'sale_void', 'sale_return'),
             'losses' => -$sum('stock_out', 'adjustment'),
             'revaluation' => $sum('cost_change'),
+            'repacks' => $sum('repack_out', 'repack_in'),
             'end' => $end,
         ];
         $flow['balanced'] = $flow['start'] + $flow['opening'] + $flow['purchases'] - $flow['cogs']
-            - $flow['losses'] + $flow['revaluation'] === $flow['end'];
+            - $flow['losses'] + $flow['revaluation'] + $flow['repacks'] === $flow['end'];
         return $flow;
     }
 
@@ -309,9 +349,10 @@ final class ReportService
         ));
         $stockIns = Money::fromDecimal((string) Database::value("SELECT COALESCE(SUM(total_cost), 0) FROM restocks WHERE status = 'posted'"));
         $ledgerCogs = -Money::fromDecimal((string) Database::value(
-            "SELECT COALESCE(SUM(value_change), 0) FROM stock_movements WHERE type IN ('sale', 'sale_void')"
+            "SELECT COALESCE(SUM(value_change), 0) FROM stock_movements WHERE type IN ('sale', 'sale_void', 'sale_return')"
         ));
-        $salesCogs = Money::fromDecimal((string) Database::value("SELECT COALESCE(SUM(total_cost), 0) FROM sales WHERE status = 'completed'"));
+        $salesCogs = Money::fromDecimal((string) Database::value("SELECT COALESCE(SUM(total_cost), 0) FROM sales WHERE status = 'completed'"))
+            - Money::fromDecimal((string) Database::value('SELECT COALESCE(SUM(total_cost), 0) FROM sale_returns'));
         $lineTotals = (int) Database::value(
             'SELECT COUNT(*) FROM sales s WHERE s.total_amount <> (SELECT SUM(line_total) FROM sale_items WHERE sale_id = s.id)
                 OR s.total_cost <> (SELECT SUM(line_cost) FROM sale_items WHERE sale_id = s.id)'
@@ -320,18 +361,43 @@ final class ReportService
             'SELECT COUNT(*) FROM customer_payments p
               WHERE p.amount <> (SELECT COALESCE(SUM(a.amount), 0) FROM payment_allocations a WHERE a.payment_id = p.id)'
         );
+        $paidSql = "(SELECT COALESCE(SUM(a.amount), 0) FROM payment_allocations a
+                       JOIN customer_payments p ON p.id = a.payment_id AND p.status = 'recorded' WHERE a.sale_id = s.id)";
+        $creditedSql = '(SELECT COALESCE(SUM(r.credit_amount), 0) FROM sale_returns r WHERE r.sale_id = s.id)';
         $overpaid = (int) Database::value(
             "SELECT COUNT(*) FROM sales s
-              WHERE s.type = 'credit' AND s.total_amount < (SELECT COALESCE(SUM(a.amount), 0) FROM payment_allocations a
-                       JOIN customer_payments p ON p.id = a.payment_id AND p.status = 'recorded' WHERE a.sale_id = s.id)"
+              WHERE s.type = 'credit' AND s.total_amount < {$paidSql} + {$creditedSql}"
         );
+        // Settled by payments and returns: the cost recovered (portions − what returns took back)
+        // must equal the cost of what the customer kept (utang cost − cost of returned items).
         $costRecovered = (int) Database::value(
             "SELECT COUNT(*) FROM sales s
               WHERE s.type = 'credit' AND s.status = 'completed'
-                AND s.total_amount = (SELECT COALESCE(SUM(a.amount), 0) FROM payment_allocations a
-                       JOIN customer_payments p ON p.id = a.payment_id AND p.status = 'recorded' WHERE a.sale_id = s.id)
-                AND s.total_cost <> (SELECT COALESCE(SUM(a.cost_portion), 0) FROM payment_allocations a
-                       JOIN customer_payments p ON p.id = a.payment_id AND p.status = 'recorded' WHERE a.sale_id = s.id)"
+                AND s.total_amount = {$paidSql} + {$creditedSql}
+                AND s.total_cost - (SELECT COALESCE(SUM(r.total_cost), 0) FROM sale_returns r WHERE r.sale_id = s.id)
+                    <> (SELECT COALESCE(SUM(a.cost_portion), 0) FROM payment_allocations a
+                         JOIN customer_payments p ON p.id = a.payment_id AND p.status = 'recorded' WHERE a.sale_id = s.id)
+                       - (SELECT COALESCE(SUM(r.cost_reversed), 0) FROM sale_returns r WHERE r.sale_id = s.id)"
+        );
+        $overReturned = (int) Database::value(
+            'SELECT COUNT(*) FROM sale_items i
+              WHERE i.quantity < (SELECT COALESCE(SUM(ri.quantity), 0) FROM sale_return_items ri WHERE ri.sale_item_id = i.id)
+                 OR i.line_cost < (SELECT COALESCE(SUM(ri.line_cost), 0) FROM sale_return_items ri WHERE ri.sale_item_id = i.id)'
+        );
+        $returnTotals = (int) Database::value(
+            'SELECT COUNT(*) FROM sale_returns r
+              WHERE r.amount <> (SELECT SUM(line_total) FROM sale_return_items WHERE return_id = r.id)
+                 OR r.total_cost <> (SELECT SUM(line_cost) FROM sale_return_items WHERE return_id = r.id)'
+        );
+        $cashReturnCost = (int) Database::value(
+            "SELECT COUNT(*) FROM sale_returns r JOIN sales s ON s.id = r.sale_id
+              WHERE s.type = 'cash' AND (r.cost_reversed <> r.total_cost OR r.refund_amount <> r.amount OR r.credit_amount <> 0)"
+        );
+        $returnedVoided = (int) Database::value("SELECT COUNT(*) FROM sale_returns r JOIN sales s ON s.id = r.sale_id WHERE s.status <> 'completed'");
+        $repacksUneven = (int) Database::value(
+            "SELECT COUNT(*) FROM conversions c
+              WHERE (SELECT COALESCE(SUM(value_change), 0) FROM stock_movements m WHERE m.conversion_id = c.id) <> 0
+                 OR (SELECT COUNT(*) FROM stock_movements m WHERE m.conversion_id = c.id) <> IF(c.status = 'voided', 4, 2)"
         );
         $paidVoided = (int) Database::value(
             "SELECT COUNT(*) FROM payment_allocations a
@@ -347,6 +413,11 @@ final class ReportService
             'Purchases in the stock history equal the stock-in records' => $ledgerPurchases === $stockIns,
             'Cost of goods sold in the stock history equals the sales records' => $ledgerCogs === $salesCogs,
             'Every sale’s totals equal the sum of its lines' => $lineTotals === 0,
+            'No item was returned more than it was sold' => $overReturned === 0,
+            'Every return’s totals equal the sum of its lines' => $returnTotals === 0,
+            'No voided sale has returns' => $returnedVoided === 0,
+            'Every cash-sale return refunded its value and took back its cost' => $cashReturnCost === 0,
+            'Every repack moved the same value out and in' => $repacksUneven === 0,
         ];
     }
 
@@ -456,8 +527,8 @@ final class ReportService
     }
 
     /**
-     * Sales per category in a period (completed sales; each product counts under its current
-     * category), highest first. Categories without sales are listed with zero.
+     * Sales per category in a period (completed sales, less items returned in the period; each
+     * product counts under its current category), highest first. Categories without sales are listed with zero.
      *
      * @return list<array{id: int, name: string, units: int, sales: int, cogs: int, profit: int}>
      */
@@ -471,11 +542,17 @@ final class ReportService
                             FROM sale_items i
                             JOIN sales s ON s.id = i.sale_id
                             JOIN products p ON p.id = i.product_id
-                           WHERE s.status = 'completed' AND s.created_at >= :from AND s.created_at < :to + INTERVAL 1 DAY) x
+                           WHERE s.status = 'completed' AND s.created_at >= :from AND s.created_at < :to + INTERVAL 1 DAY
+                          UNION ALL
+                          SELECT p.category_id, -ri.quantity, -ri.line_total, -ri.line_cost
+                            FROM sale_return_items ri
+                            JOIN sale_returns r ON r.id = ri.return_id
+                            JOIN products p ON p.id = ri.product_id
+                           WHERE r.created_at >= :rfrom AND r.created_at < :rto + INTERVAL 1 DAY) x
                       ON x.category_id = c.id
               GROUP BY c.id, c.name
               ORDER BY sales DESC, c.name",
-            self::range($from, $to)
+            self::range($from, $to) + self::returnRange($from, $to)
         );
         return array_map(static function (array $row): array {
             $sales = Money::fromDecimal((string) $row['sales']);
@@ -497,7 +574,8 @@ final class ReportService
     }
 
     /**
-     * Products with what they sold in a period (completed sales), filtered by $where and sorted by
+     * Products with what they sold in a period (completed sales, less items returned in the period:
+     * a return lowers units and value but not the number of sales), filtered by $where and sorted by
      * $orderBy, which can use the aliases units, transactions, sales, profit and last_sold
      * (the product's most recent sale ever, not only in the period).
      */
@@ -513,15 +591,20 @@ final class ReportService
                       WHERE i2.product_id = p.id AND s2.status = 'completed') AS last_sold
                FROM products p
                JOIN categories c ON c.id = p.category_id
-               LEFT JOIN (SELECT i.product_id, COUNT(*) AS transactions, SUM(i.quantity) AS units,
-                                 SUM(i.line_total) AS sales, SUM(i.line_cost) AS cogs
-                            FROM sale_items i JOIN sales s ON s.id = i.sale_id
-                           WHERE s.status = 'completed' AND s.created_at >= :from AND s.created_at < :to + INTERVAL 1 DAY
-                           GROUP BY i.product_id) ps ON ps.product_id = p.id
+               LEFT JOIN (SELECT x.product_id, SUM(x.sold) AS transactions, SUM(x.quantity) AS units,
+                                 SUM(x.line_total) AS sales, SUM(x.line_cost) AS cogs
+                            FROM (SELECT i.product_id, 1 AS sold, i.quantity, i.line_total, i.line_cost
+                                    FROM sale_items i JOIN sales s ON s.id = i.sale_id
+                                   WHERE s.status = 'completed' AND s.created_at >= :from AND s.created_at < :to + INTERVAL 1 DAY
+                                  UNION ALL
+                                  SELECT ri.product_id, 0, -ri.quantity, -ri.line_total, -ri.line_cost
+                                    FROM sale_return_items ri JOIN sale_returns r ON r.id = ri.return_id
+                                   WHERE r.created_at >= :rfrom AND r.created_at < :rto + INTERVAL 1 DAY) x
+                           GROUP BY x.product_id) ps ON ps.product_id = p.id
               WHERE {$where}
               ORDER BY {$orderBy}, p.name"
             . ($limit !== null ? ' LIMIT :limit' : ''),
-            self::range($from, $to) + $params + ($limit !== null ? ['limit' => $limit] : [])
+            self::range($from, $to) + self::returnRange($from, $to) + $params + ($limit !== null ? ['limit' => $limit] : [])
         );
         return array_map(static fn (array $row): array => self::productRow($row, $from, $to), $rows);
     }
@@ -569,6 +652,12 @@ final class ReportService
             $filled[] = $found[$key] ?? ['period_start' => $key] + $zero;
         }
         return $filled;
+    }
+
+    /** The same range under the names :rfrom and :rto, for a second part of the same query (returns). */
+    private static function returnRange(string $from, string $to): array
+    {
+        return ['rfrom' => $from . ' 00:00:00', 'rto' => $to . ' 00:00:00'];
     }
 
     /** @return array{from: string, to: string} bound values for created_at >= :from AND < :to + 1 day */

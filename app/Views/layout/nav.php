@@ -28,6 +28,7 @@ declare(strict_types=1);
         ['key' => 'stock-in', 'label' => 'Stock in', 'href' => 'restocks/new.php', 'icon' => 'stock-in'],
         ['key' => 'stock-out', 'label' => 'Stock out', 'href' => 'inventory/stock-out.php', 'icon' => 'stock-out'],
         ['key' => 'adjust', 'label' => 'Adjust count', 'href' => 'inventory/adjust.php', 'icon' => 'adjust'],
+        ['key' => 'repack', 'label' => 'Repack (tingi)', 'href' => 'inventory/repack.php', 'icon' => 'box'],
         ['key' => 'history', 'label' => 'Stock history', 'href' => 'inventory/movements.php', 'icon' => 'history'],
         'Reports',
         ['key' => 'report-sales', 'label' => 'Cash & profit', 'href' => 'reports/sales.php', 'icon' => 'chart'],
@@ -36,6 +37,7 @@ declare(strict_types=1);
         ['key' => 'report-capital', 'label' => 'Capital (puhunan)', 'href' => 'reports/capital.php', 'icon' => 'wallet'],
         'Settings',
         ['key' => 'account', 'label' => 'Account', 'href' => 'account/index.php', 'icon' => 'user'],
+        ['key' => 'backups', 'label' => 'Backups', 'href' => 'account/backups.php', 'icon' => 'archive'],
     ];
     ?>
     <nav class="nav" aria-label="Main menu">

@@ -198,6 +198,18 @@ function payment_number(int $id): string
     return 'P-' . str_pad((string) $id, 6, '0', STR_PAD_LEFT);
 }
 
+/** A return's receipt number: return 7 is "R-000007". */
+function return_number(int $id): string
+{
+    return 'R-' . str_pad((string) $id, 6, '0', STR_PAD_LEFT);
+}
+
+/** A repack's number: repack 3 is "RP-00003". */
+function conversion_number(int $id): string
+{
+    return 'RP-' . str_pad((string) $id, 5, '0', STR_PAD_LEFT);
+}
+
 /** A customer's number: customer 12 is "C-0012". */
 function customer_number(int $id): string
 {

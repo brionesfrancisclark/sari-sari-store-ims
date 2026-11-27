@@ -39,6 +39,9 @@ final class InventoryService
         'stock_out' => 'Stock out',
         'adjustment' => 'Stock adjustment',
         'cost_change' => 'Purchase price change',
+        'sale_return' => 'Customer return',
+        'repack_out' => 'Repacked (taken out)',
+        'repack_in' => 'Repacked (added)',
     ];
 
     public const HISTORY_PER_PAGE = 50;
@@ -138,6 +141,92 @@ final class InventoryService
         self::write($product, 'sale_void', $qty, $lineCost, $averageCost, null, $reason, null, $saleItemId);
     }
 
+    /**
+     * A customer return of $qty units that left in a sale for $cost (their share of the sale line's
+     * saved cost). They come back at exactly that cost, and the purchase price becomes the weighted
+     * average again. Damaged units ($resalable false) then leave again at once as a "damaged" stock
+     * out at that same cost, so the loss shows in the stock losses and the purchase price is as before.
+     */
+    public static function saleReturn(int $productId, int $qty, int $cost, int $returnItemId, bool $resalable, string $remarks): void
+    {
+        if ($qty <= 0 || $cost < 0) {
+            throw new DomainException('A return needs a quantity above 0.');
+        }
+        $product = self::lock($productId);
+        $averageCost = Money::mulDiv($product['value'] + $cost, 100, $product['qty'] + $qty);
+        self::write($product, 'sale_return', $qty, $cost, $averageCost, null, $remarks, saleReturnItemId: $returnItemId);
+        if (!$resalable) {
+            $after = self::lock($productId);
+            self::write($after, 'stock_out', -$qty, -$cost, $product['cost'], 'damaged', $remarks . ' · not resalable', saleReturnItemId: $returnItemId);
+        }
+    }
+
+    /**
+     * Repack: $qty units of $productId leave at their share of the stock value. Returns that value
+     * (centavos), which repackIn() adds to the other product.
+     */
+    public static function repackOut(int $productId, int $qty, int $conversionId, string $remarks): int
+    {
+        if ($qty <= 0) {
+            throw new DomainException('The quantity to repack must be at least 1.');
+        }
+        $product = self::lock($productId);
+        $value = self::valueLeaving($product, $qty);
+        self::write($product, 'repack_out', -$qty, -$value, null, null, $remarks, conversionId: $conversionId);
+        return $value;
+    }
+
+    /** Repack: $qty units of $productId come in worth $value in all; the purchase price becomes the weighted average. */
+    public static function repackIn(int $productId, int $qty, int $value, int $conversionId, string $remarks): void
+    {
+        if ($qty <= 0 || $value < 0) {
+            throw new DomainException('A repack needs a quantity above 0.');
+        }
+        $product = self::lock($productId);
+        $averageCost = Money::mulDiv($product['value'] + $value, 100, $product['qty'] + $qty);
+        self::write($product, 'repack_in', $qty, $value, $averageCost, null, $remarks, conversionId: $conversionId);
+    }
+
+    /**
+     * Undoing a repack: takes exactly $qty units worth $value back out of $productId (the product
+     * that received them). When that empties the shelf, it takes all of its remaining value (it can
+     * differ from $value only by rounding). Returns the value taken out.
+     */
+    public static function repackTakeBack(int $productId, int $qty, int $value, int $conversionId, string $remarks): int
+    {
+        $product = self::lock($productId);
+        $problem = self::takeBackProblem($product, $qty, $value, 'this repack added');
+        if ($problem !== null) {
+            throw new DomainException($problem);
+        }
+        $qtyAfter = $product['qty'] - $qty;
+        $valueChange = $qtyAfter === 0 ? -$product['value'] : -$value;
+        $averageCost = $qtyAfter > 0 ? Money::mulDiv($product['value'] + $valueChange, 100, $qtyAfter) : null;
+        self::write($product, 'repack_out', -$qty, $valueChange, $averageCost, null, $remarks, conversionId: $conversionId);
+        return -$valueChange;
+    }
+
+    /**
+     * Why $qty units worth $value can no longer be taken back out of a product exactly, or null.
+     * $what names what added them, e.g. "this stock-in added".
+     *
+     * @param array{name: string, qty: int, value: int} $product current stock of the product
+     */
+    public static function takeBackProblem(array $product, int $qty, int $value, string $what): ?string
+    {
+        if ($qty > $product['qty']) {
+            return "“{$product['name']}”: only " . number_format($product['qty']) . " in stock, but {$what} "
+                . number_format($qty) . '. Some were already sold or removed, so it cannot be voided.';
+        }
+        $valueAfter = $product['value'] - $value;
+        // When the shelf ends up empty, a difference of a centavo or so per unit is only rounding.
+        $changedSince = $qty === $product['qty'] ? abs($valueAfter) > max(1, $qty) : $valueAfter < 0;
+        if ($changedSince) {
+            return "“{$product['name']}”: the value of its stock changed since (a purchase price change), so it cannot be voided exactly.";
+        }
+        return null;
+    }
+
     /** Stock out: removes $qty units for a reason (damaged, expired, missing...). They leave at their share of the stock value. */
     public static function stockOut(int $productId, int $qty, string $reason, ?string $remarks = null): void
     {
@@ -205,7 +294,7 @@ final class InventoryService
     /**
      * The stock history, newest first, with what each movement came from.
      *
-     * @param array{product: ?int, type: ?string, from: ?string, to: ?string} $filters dates as YYYY-MM-DD
+     * @param array{product: ?int, type: ?string, from: ?string, to: ?string, conversion?: ?int} $filters dates as YYYY-MM-DD
      * @return array{rows: list<array>, total: int}
      */
     public static function history(array $filters, int $page): array
@@ -219,6 +308,10 @@ final class InventoryService
         if ($filters['type'] !== null) {
             $where[] = 'm.type = :type';
             $params['type'] = $filters['type'];
+        }
+        if (($filters['conversion'] ?? null) !== null) {
+            $where[] = 'm.conversion_id = :conversion';
+            $params['conversion'] = $filters['conversion'];
         }
         if ($filters['from'] !== null) {
             $where[] = 'm.created_at >= :from';
@@ -234,7 +327,11 @@ final class InventoryService
         $rows = Database::rows(
             "SELECT m.*, p.name AS product_name, p.unit,
                     r.id AS restock_id, r.supplier, r.reference_no, r.purchased_on, si.sale_id,
-                    sa.type AS sale_type, cu.name AS customer_name
+                    sa.type AS sale_type, cu.name AS customer_name,
+                    sr.id AS return_id, sr.sale_id AS return_sale_id, rsa.type AS return_sale_type,
+                    cv.id AS conversion_id, cv.status AS conversion_status,
+                    IF(cv.source_product_id = m.product_id, tp.name, sp.name) AS conversion_other,
+                    IF(cv.source_product_id = m.product_id, cv.target_qty, cv.source_qty) AS conversion_other_qty
                FROM stock_movements m
                JOIN products p ON p.id = m.product_id
                LEFT JOIN restock_items ri ON ri.id = m.restock_item_id
@@ -242,6 +339,12 @@ final class InventoryService
                LEFT JOIN sale_items si ON si.id = m.sale_item_id
                LEFT JOIN sales sa ON sa.id = si.sale_id
                LEFT JOIN customers cu ON cu.id = sa.customer_id
+               LEFT JOIN sale_return_items sri ON sri.id = m.sale_return_item_id
+               LEFT JOIN sale_returns sr ON sr.id = sri.return_id
+               LEFT JOIN sales rsa ON rsa.id = sr.sale_id
+               LEFT JOIN conversions cv ON cv.id = m.conversion_id
+               LEFT JOIN products sp ON sp.id = cv.source_product_id
+               LEFT JOIN products tp ON tp.id = cv.target_product_id
               WHERE {$whereSql}
               ORDER BY m.id DESC
               LIMIT :limit OFFSET :offset",
@@ -298,6 +401,8 @@ final class InventoryService
         ?string $remarks,
         ?int $restockItemId = null,
         ?int $saleItemId = null,
+        ?int $saleReturnItemId = null,
+        ?int $conversionId = null,
     ): void {
         $qtyAfter = $product['qty'] + $qtyChange;
         $valueAfter = $product['value'] + $valueChange;
@@ -310,8 +415,10 @@ final class InventoryService
 
         Database::run(
             'INSERT INTO stock_movements
-                    (product_id, type, qty_change, value_change, qty_after, value_after, reason, remarks, restock_item_id, sale_item_id)
-             VALUES (:product, :type, :qty_change, :value_change, :qty_after, :value_after, :reason, :remarks, :restock_item, :sale_item)',
+                    (product_id, type, qty_change, value_change, qty_after, value_after, reason, remarks, restock_item_id, sale_item_id,
+                     sale_return_item_id, conversion_id)
+             VALUES (:product, :type, :qty_change, :value_change, :qty_after, :value_after, :reason, :remarks, :restock_item, :sale_item,
+                     :sale_return_item, :conversion)',
             [
                 'product' => $product['id'],
                 'type' => $type,
@@ -323,6 +430,8 @@ final class InventoryService
                 'remarks' => $remarks === null || $remarks === '' ? null : mb_substr($remarks, 0, 255),
                 'restock_item' => $restockItemId,
                 'sale_item' => $saleItemId,
+                'sale_return_item' => $saleReturnItemId,
+                'conversion' => $conversionId,
             ]
         );
         Database::run(

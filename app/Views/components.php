@@ -67,7 +67,10 @@ function movement_table(array $rows, bool $withProduct = true): string
                             <td><a href="<?= e(url('products/view.php?id=' . (int) $m['product_id'])) ?>"><?= e($m['product_name']) ?></a></td>
                         <?php endif; ?>
                         <td>
-                            <?= e((($m['sale_type'] ?? null) === 'credit' ? ['sale' => 'Utang', 'sale_void' => 'Utang void'] : [])[$m['type']] ?? InventoryService::TYPES[$m['type']] ?? $m['type']) ?>
+                            <?= e(((($m['sale_type'] ?? null) === 'credit' ? ['sale' => 'Utang', 'sale_void' => 'Utang void'] : [])
+                                + (($m['return_sale_type'] ?? null) === 'credit' ? ['sale_return' => 'Utang return'] : [])
+                                + (!empty($m['return_id']) && $m['type'] === 'stock_out' ? ['stock_out' => 'Stock out (damaged return)'] : []))[$m['type']]
+                                ?? InventoryService::TYPES[$m['type']] ?? $m['type']) ?>
                             <?php if ($note !== ''): ?><span class="product-meta show-sm"><?= $note ?></span><?php endif; ?>
                         </td>
                         <td class="num"><?= number_format((int) $m['qty_after'] - $change) ?></td>
@@ -113,6 +116,28 @@ function movement_note(array $m): string
             }
         }
     }
+    if (!empty($m['return_id'])) {
+        // The remarks already name the return and its sale; link both.
+        $saleType = (string) ($m['return_sale_type'] ?? 'cash');
+        $parts[] = '<a href="' . e(url('receipts/return.php?id=' . (int) $m['return_id'])) . '">Return ' . e(return_number((int) $m['return_id'])) . '</a>';
+        $parts[] = ($saleType === 'credit' ? 'of utang ' : 'of sale ') . '<a href="' . e(url('sales/view.php?id=' . (int) $m['return_sale_id'])) . '">'
+            . e(sale_number((int) $m['return_sale_id'], $saleType)) . '</a>';
+        if ($m['type'] === 'stock_out') {
+            $parts[] = 'Damaged, not resalable';
+        }
+        return implode(' · ', $parts);
+    }
+    if (!empty($m['conversion_id'])) {
+        $parts[] = '<a href="' . e(url('inventory/repack-view.php?id=' . (int) $m['conversion_id'])) . '">Repack '
+            . e(conversion_number((int) $m['conversion_id'])) . '</a>';
+        if (!empty($m['conversion_other'])) {
+            $parts[] = ($m['type'] === 'repack_out' ? 'into ' : 'from ') . number_format((int) $m['conversion_other_qty']) . ' × ' . e($m['conversion_other']);
+        }
+        if (str_starts_with((string) $m['remarks'], 'Void of ')) {
+            $parts[] = e($m['remarks']);
+        }
+        return implode(' · ', $parts);
+    }
     if ($m['reason'] !== null) {
         $parts[] = e(InventoryService::REASONS[$m['reason']] ?? $m['reason']);
     }
@@ -120,6 +145,39 @@ function movement_note(array $m): string
         $parts[] = e($m['remarks']);
     }
     return implode(' · ', $parts);
+}
+
+/** A list of repacks (rows from ConversionService::list()). */
+function repack_table(array $rows): string
+{
+    ob_start(); ?>
+    <div class="table-wrap">
+        <table class="table">
+            <thead>
+                <tr>
+                    <th scope="col">Repack</th>
+                    <th scope="col">Date and time</th>
+                    <th scope="col">Opened</th>
+                    <th scope="col">Made</th>
+                    <th scope="col" class="num hide-sm">Cost moved</th>
+                </tr>
+            </thead>
+            <tbody>
+                <?php foreach ($rows as $r): ?>
+                    <?php $voided = $r['status'] === 'voided'; ?>
+                    <tr<?= $voided ? ' class="is-voided"' : '' ?>>
+                        <td class="nowrap"><a href="<?= e(url('inventory/repack-view.php?id=' . (int) $r['id'])) ?>"><?= e(conversion_number((int) $r['id'])) ?></a>
+                            <?php if ($voided): ?> <span class="badge badge-muted">Voided</span><?php endif; ?></td>
+                        <td class="nowrap"><?= e(format_datetime($r['created_at'])) ?></td>
+                        <td><?= number_format((int) $r['source_qty']) ?> <span class="muted"><?= e($r['source_unit']) ?></span> · <?= e($r['source_name']) ?></td>
+                        <td><?= number_format((int) $r['target_qty']) ?> <span class="muted"><?= e($r['target_unit']) ?></span> · <?= e($r['target_name']) ?></td>
+                        <td class="num hide-sm<?= $voided ? ' strike muted' : '' ?>"><?= e(Money::format(Money::fromDecimal($r['value']))) ?></td>
+                    </tr>
+                <?php endforeach; ?>
+            </tbody>
+        </table>
+    </div>
+    <?php return (string) ob_get_clean();
 }
 
 /**

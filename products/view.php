@@ -86,6 +86,9 @@ require APP_ROOT . '/app/Views/layout/header.php';
             <a class="btn btn-secondary" href="<?= e(url('restocks/new.php?product=' . $id)) ?>"><?= icon('stock-in') ?>Stock in</a>
             <a class="btn btn-secondary" href="<?= e(url('inventory/stock-out.php?product=' . $id)) ?>"><?= icon('stock-out') ?>Stock out</a>
             <a class="btn btn-secondary" href="<?= e(url('inventory/adjust.php?product=' . $id)) ?>"><?= icon('adjust') ?>Adjust count</a>
+            <?php if ((int) $product['stock_qty'] > 0): ?>
+                <a class="btn btn-secondary" href="<?= e(url('inventory/repack.php?product=' . $id)) ?>"><?= icon('box') ?>Repack</a>
+            <?php endif; ?>
         </div>
         <div class="actions actions-secondary">
             <a class="btn btn-primary" href="<?= e(url('products/form.php?id=' . $id)) ?>"><?= icon('edit') ?>Edit</a>

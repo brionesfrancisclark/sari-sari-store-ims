@@ -217,14 +217,107 @@ CREATE TABLE sale_items (
     CONSTRAINT chk_sale_items_unit_cost CHECK (unit_cost >= 0)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- A repack (tingi conversion, Phase 10): source_qty units of one product become target_qty units of
+-- another (1 pack -> 20 sticks). value is the stock value that moved, exactly, from one to the other.
+CREATE TABLE conversions (
+    id                 INT UNSIGNED  NOT NULL AUTO_INCREMENT,
+    source_product_id  INT UNSIGNED  NOT NULL,
+    source_qty         INT UNSIGNED  NOT NULL,
+    target_product_id  INT UNSIGNED  NOT NULL,
+    target_qty         INT UNSIGNED  NOT NULL,
+    value              DECIMAL(12,2) NOT NULL,
+    remarks            VARCHAR(255)  NULL,
+    status             ENUM('posted', 'voided') NOT NULL DEFAULT 'posted',
+    voided_at          DATETIME      NULL,
+    void_reason        VARCHAR(255)  NULL,
+    form_token         CHAR(32)      NOT NULL,
+    created_at         DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_conversions_form_token (form_token),
+    KEY idx_conversions_source (source_product_id, id),
+    KEY idx_conversions_target (target_product_id),
+    KEY idx_conversions_date (created_at),
+    CONSTRAINT fk_conversions_source FOREIGN KEY (source_product_id) REFERENCES products (id)
+        ON DELETE RESTRICT ON UPDATE RESTRICT,
+    CONSTRAINT fk_conversions_target FOREIGN KEY (target_product_id) REFERENCES products (id)
+        ON DELETE RESTRICT ON UPDATE RESTRICT,
+    CONSTRAINT chk_conversions_products CHECK (source_product_id <> target_product_id),
+    CONSTRAINT chk_conversions_qty CHECK (source_qty > 0 AND target_qty > 0),
+    CONSTRAINT chk_conversions_value CHECK (value >= 0),
+    CONSTRAINT chk_conversions_void CHECK ((status = 'voided') = (voided_at IS NOT NULL))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- A return of some or all of a sale's items (Phase 10). The sale itself never changes. amount is the
+-- returned items' value at the price they were sold for: credit_amount of it comes off the utang it
+-- came from (utang only, at most what that utang still owed) and refund_amount is handed back in cash.
+-- total_cost is the cost of the returned units (back into stock, or out again as damaged).
+-- cost_reversed is how much cost of goods sold the return takes back in the Cash & profit report
+-- (cash sale: total_cost; utang: what keeps the cost recovered by payments equal to the cost of what
+-- the customer kept). balance_before: the customer's balance just before (utang only), for the receipt.
+CREATE TABLE sale_returns (
+    id              INT UNSIGNED  NOT NULL AUTO_INCREMENT,
+    sale_id         INT UNSIGNED  NOT NULL,
+    amount          DECIMAL(12,2) NOT NULL,
+    credit_amount   DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+    refund_amount   DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+    total_cost      DECIMAL(12,2) NOT NULL,
+    cost_reversed   DECIMAL(12,2) NOT NULL,
+    balance_before  DECIMAL(12,2) NULL,
+    reason          ENUM('defective', 'expired', 'wrong_item', 'changed_mind', 'other') NOT NULL,
+    notes           VARCHAR(255)  NULL,
+    form_token      CHAR(32)      NOT NULL,
+    created_at      DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_sale_returns_form_token (form_token),
+    KEY idx_sale_returns_sale (sale_id, id),
+    KEY idx_sale_returns_date (created_at),
+    CONSTRAINT fk_sale_returns_sale FOREIGN KEY (sale_id) REFERENCES sales (id)
+        ON DELETE RESTRICT ON UPDATE RESTRICT,
+    CONSTRAINT chk_sale_returns_amounts CHECK (amount > 0 AND credit_amount >= 0 AND refund_amount >= 0
+        AND credit_amount + refund_amount = amount AND total_cost >= 0),
+    CONSTRAINT chk_sale_returns_balance CHECK (balance_before IS NULL OR balance_before >= 0),
+    CONSTRAINT chk_sale_returns_other CHECK (reason <> 'other' OR notes IS NOT NULL)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- The lines of a return. unit_price is the price the item was sold for; line_cost is its share of the
+-- sale line's saved cost. item_condition: resalable goes back into stock; damaged comes back and leaves
+-- again at once as a damaged stock out, so the loss is shown in the stock losses.
+CREATE TABLE sale_return_items (
+    id              INT UNSIGNED  NOT NULL AUTO_INCREMENT,
+    return_id       INT UNSIGNED  NOT NULL,
+    sale_item_id    INT UNSIGNED  NOT NULL,
+    product_id      INT UNSIGNED  NOT NULL,
+    quantity        INT UNSIGNED  NOT NULL,
+    unit_price      DECIMAL(10,2) NOT NULL,
+    line_total      DECIMAL(12,2) NOT NULL,
+    line_cost       DECIMAL(12,2) NOT NULL,
+    item_condition  ENUM('resalable', 'damaged') NOT NULL,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_sale_return_items_line (return_id, sale_item_id, item_condition),
+    KEY idx_sale_return_items_sale_item (sale_item_id),
+    KEY idx_sale_return_items_product (product_id),
+    CONSTRAINT fk_sale_return_items_return FOREIGN KEY (return_id) REFERENCES sale_returns (id)
+        ON DELETE RESTRICT ON UPDATE RESTRICT,
+    CONSTRAINT fk_sale_return_items_sale_item FOREIGN KEY (sale_item_id) REFERENCES sale_items (id)
+        ON DELETE RESTRICT ON UPDATE RESTRICT,
+    CONSTRAINT fk_sale_return_items_product FOREIGN KEY (product_id) REFERENCES products (id)
+        ON DELETE RESTRICT ON UPDATE RESTRICT,
+    CONSTRAINT chk_sale_return_items_quantity CHECK (quantity > 0),
+    CONSTRAINT chk_sale_return_items_total CHECK (line_total = quantity * unit_price),
+    CONSTRAINT chk_sale_return_items_cost CHECK (line_cost >= 0 AND unit_price >= 0)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- The inventory ledger: one row for every change in stock or stock value, never edited.
 -- Opening stock, stock out, count adjustments and purchase price changes are recorded only here.
+-- sale_return rows link to the returned line (a damaged return also has a stock_out linked to it);
+-- repack_out / repack_in rows link to their conversion.
 -- A cost_change row revalues the stock on hand: no quantity change, only a value change.
 -- chk_movements_qty fixes which way each type may move the stock (a sale can only reduce it...).
 CREATE TABLE stock_movements (
     id               INT UNSIGNED  NOT NULL AUTO_INCREMENT,
     product_id       INT UNSIGNED  NOT NULL,
-    type             ENUM('opening', 'restock', 'restock_void', 'sale', 'sale_void', 'stock_out', 'adjustment', 'cost_change') NOT NULL,
+    type             ENUM('opening', 'restock', 'restock_void', 'sale', 'sale_void', 'stock_out', 'adjustment', 'cost_change',
+                          'sale_return', 'repack_out', 'repack_in') NOT NULL,
     qty_change       INT           NOT NULL,
     value_change     DECIMAL(12,2) NOT NULL,
     qty_after        INT           NOT NULL,
@@ -233,6 +326,8 @@ CREATE TABLE stock_movements (
     remarks          VARCHAR(255)  NULL,
     restock_item_id  INT UNSIGNED  NULL,
     sale_item_id     INT UNSIGNED  NULL,
+    sale_return_item_id INT UNSIGNED NULL,
+    conversion_id    INT UNSIGNED  NULL,
     created_at       DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (id),
     KEY idx_movements_product (product_id, id),
@@ -240,16 +335,25 @@ CREATE TABLE stock_movements (
     KEY idx_movements_date (created_at),
     KEY idx_movements_restock_item (restock_item_id),
     KEY idx_movements_sale_item (sale_item_id),
+    KEY idx_movements_sale_return_item (sale_return_item_id),
+    KEY idx_movements_conversion (conversion_id),
     CONSTRAINT fk_movements_product FOREIGN KEY (product_id) REFERENCES products (id)
         ON DELETE RESTRICT ON UPDATE RESTRICT,
     CONSTRAINT fk_movements_restock_item FOREIGN KEY (restock_item_id) REFERENCES restock_items (id)
         ON DELETE RESTRICT ON UPDATE RESTRICT,
     CONSTRAINT fk_movements_sale_item FOREIGN KEY (sale_item_id) REFERENCES sale_items (id)
         ON DELETE RESTRICT ON UPDATE RESTRICT,
+    CONSTRAINT fk_movements_sale_return_item FOREIGN KEY (sale_return_item_id) REFERENCES sale_return_items (id)
+        ON DELETE RESTRICT ON UPDATE RESTRICT,
+    CONSTRAINT fk_movements_conversion FOREIGN KEY (conversion_id) REFERENCES conversions (id)
+        ON DELETE RESTRICT ON UPDATE RESTRICT,
     CONSTRAINT chk_movements_balances CHECK (qty_after >= 0 AND value_after >= 0 AND (qty_after > 0 OR value_after = 0)),
     CONSTRAINT chk_movements_links CHECK (
         (type IN ('restock', 'restock_void')) = (restock_item_id IS NOT NULL)
         AND (type IN ('sale', 'sale_void')) = (sale_item_id IS NOT NULL)
+        AND (type IN ('repack_out', 'repack_in')) = (conversion_id IS NOT NULL)
+        AND (type <> 'sale_return' OR sale_return_item_id IS NOT NULL)
+        AND (sale_return_item_id IS NULL OR type IN ('sale_return', 'stock_out'))
     ),
     CONSTRAINT chk_movements_same_direction CHECK (type = 'cost_change' OR value_change = 0 OR (value_change > 0) = (qty_change > 0)),
     CONSTRAINT chk_movements_reason CHECK ((type IN ('stock_out', 'adjustment')) = (reason IS NOT NULL)),
@@ -257,9 +361,12 @@ CREATE TABLE stock_movements (
         WHEN 'opening' THEN qty_change > 0
         WHEN 'restock' THEN qty_change > 0
         WHEN 'sale_void' THEN qty_change > 0
+        WHEN 'sale_return' THEN qty_change > 0
+        WHEN 'repack_in' THEN qty_change > 0
         WHEN 'restock_void' THEN qty_change < 0
         WHEN 'sale' THEN qty_change < 0
         WHEN 'stock_out' THEN qty_change < 0
+        WHEN 'repack_out' THEN qty_change < 0
         WHEN 'adjustment' THEN qty_change <> 0
         ELSE qty_change = 0 AND value_change <> 0
     END)

@@ -28,6 +28,21 @@ return [
         'password' => '',
     ],
 
+    // Backups (see the Backups page in the system, and tools\schedule-backup.bat).
+    'backup' => [
+        // How many automatic backups to keep in storage\backups (older ones are removed). Backups made by hand are always kept.
+        'keep_auto' => 14,
+        // Also save every backup in this folder, e.g. 'D:\\SariSariBackups' (a USB drive) or a Google Drive folder. '' = off.
+        'copy_to' => '',
+        // Make the daily backup when the dashboard is opened and the last backup is more than a day old.
+        'auto_on_open' => true,
+        // Warn when the last backup is older than this many hours; show it in red after danger_after_hours.
+        'warn_after_hours' => 26,
+        'danger_after_hours' => 72,
+        // The folder with mysqldump.exe, only if the system cannot find XAMPP's (e.g. 'C:\\xampp\\mysql\\bin').
+        'mysql_bin' => '',
+    ],
+
     'security' => [
         // Wrong passwords allowed before login locks, and for how long.
         'max_failed_logins' => 5,

@@ -175,7 +175,8 @@ final class SalesService
     /**
      * Voids a sale or an utang: every line's stock comes back at exactly the cost it left with, and
      * the record is kept, marked voided, so it no longer counts anywhere. An utang with payments
-     * applied to it cannot be voided until those payments are voided.
+     * applied to it cannot be voided until those payments are voided. A sale or utang with returns
+     * cannot be voided (the returns already took part of it back); return the rest instead.
      */
     public static function void(int $id, string $reason): void
     {
@@ -190,6 +191,11 @@ final class SalesService
             }
             if ($sale['status'] !== 'completed') {
                 throw new DomainException('This ' . ($sale['type'] === 'credit' ? 'utang' : 'sale') . ' was already voided.');
+            }
+            $returns = (int) Database::value('SELECT COUNT(*) FROM sale_returns WHERE sale_id = :id', ['id' => $id]);
+            if ($returns > 0) {
+                throw new DomainException('Items were already returned from this ' . ($sale['type'] === 'credit' ? 'utang' : 'sale')
+                    . ', so it cannot be voided. Record a return for the rest of the items instead.');
             }
             if ($sale['type'] === 'credit') {
                 $payments = (int) Database::value(

@@ -19,6 +19,9 @@ use PDOException;
  *   cost portion = part × utang cost ÷ utang total, rounded to the centavo,
  *   except that the part which clears an utang takes all of that utang's cost not yet recovered,
  *   so a fully paid utang's portions add up to its cost exactly.
+ * After a return on the utang (ReturnService), the cost still to recover is the cost of what the
+ * customer kept, less what was recovered so far, and each part takes its share of that:
+ *   cost portion = part × cost still to recover ÷ what the utang still owes.
  */
 final class PaymentService
 {
@@ -91,15 +94,16 @@ final class PaymentService
                     $sale = $byId[$saleId];
                     $left = $sale['remaining'] - $part;
                     $cost = Money::fromDecimal($sale['total_cost']);
-                    $recovered = Money::fromDecimal((string) Database::value(
-                        "SELECT COALESCE(SUM(a.cost_portion), 0) FROM payment_allocations a
-                           JOIN customer_payments p ON p.id = a.payment_id AND p.status = 'recorded'
-                          WHERE a.sale_id = :sale",
-                        ['sale' => $saleId]
-                    ));
-                    $portion = $left === 0
-                        ? $cost - $recovered
-                        : min($cost - $recovered, Money::mulDiv($part, $cost, Money::fromDecimal($sale['total_amount'])));
+                    $recovered = self::recoveredCost($saleId);
+                    $returns = ReturnService::totals($saleId);
+                    if ($returns['count'] === 0) {
+                        $portion = $left === 0
+                            ? $cost - $recovered
+                            : min($cost - $recovered, Money::mulDiv($part, $cost, Money::fromDecimal($sale['total_amount'])));
+                    } else {
+                        $costLeft = max(0, $cost - $returns['cost'] - $recovered);
+                        $portion = $left === 0 ? $costLeft : min($costLeft, Money::mulDiv($part, $costLeft, $sale['remaining']));
+                    }
                     Database::run(
                         'INSERT INTO payment_allocations (payment_id, sale_id, amount, cost_portion, balance_after)
                          VALUES (:payment, :sale, :amount, :cost, :after)',
@@ -137,6 +141,19 @@ final class PaymentService
             $status = Database::value('SELECT status FROM customer_payments WHERE id = :id FOR UPDATE', ['id' => $id]);
             if ($status !== 'recorded') {
                 throw new DomainException('This payment was already voided.');
+            }
+            // A return made after this payment worked out its credit and refund from what was paid
+            // then, so taking the payment back would leave that return wrong.
+            $laterReturn = Database::value(
+                'SELECT MIN(r.id) FROM sale_returns r
+                   JOIN payment_allocations a ON a.sale_id = r.sale_id AND a.payment_id = :payment
+                   JOIN customer_payments p ON p.id = a.payment_id
+                  WHERE r.created_at >= p.created_at',
+                ['payment' => $id]
+            );
+            if ($laterReturn !== null) {
+                throw new DomainException('Items were returned (' . return_number((int) $laterReturn) . ') from an utang this payment paid, '
+                    . 'after the payment was made, so the payment can no longer be voided.');
             }
             Database::run(
                 "UPDATE customer_payments SET status = 'voided', voided_at = NOW(), void_reason = :reason WHERE id = :id",
@@ -189,6 +206,25 @@ final class PaymentService
             $amount -= $part;
         }
         return $parts;
+    }
+
+    /**
+     * The cost of utang $saleId recovered so far (centavos): the cost portions of its payments that
+     * are not voided, less the cost its returns took back (cost_reversed).
+     */
+    public static function recoveredCost(int $saleId): int
+    {
+        $portions = Money::fromDecimal((string) Database::value(
+            "SELECT COALESCE(SUM(a.cost_portion), 0) FROM payment_allocations a
+               JOIN customer_payments p ON p.id = a.payment_id AND p.status = 'recorded'
+              WHERE a.sale_id = :sale",
+            ['sale' => $saleId]
+        ));
+        $reversed = Money::fromDecimal((string) Database::value(
+            'SELECT COALESCE(SUM(cost_reversed), 0) FROM sale_returns WHERE sale_id = :sale',
+            ['sale' => $saleId]
+        ));
+        return $portions - $reversed;
     }
 
     /** A payment with its customer's name, or null. */

@@ -54,13 +54,17 @@ require APP_ROOT . '/app/Views/layout/header.php';
 <?= period_picker($period, ['group' => ['Rows per', ['day' => 'Day', 'week' => 'Week', 'month' => 'Month'], $group]]) ?>
 
 <h3 class="section-title">Money received</h3>
-<div class="stat-grid stat-grid-3">
+<div class="stat-grid<?= $t['refunds'] > 0 ? '' : ' stat-grid-3' ?>">
     <div class="stat"><span class="stat-label">Cash sales collected</span><strong class="stat-value"><?= e($money($t['cash_sales'])) ?></strong>
         <span class="stat-hint"><?= e(plural($t['cash_count'], 'cash sale')) ?></span></div>
     <div class="stat"><span class="stat-label">Utang payments collected</span><strong class="stat-value"><?= e($money($t['payments'])) ?></strong>
         <span class="stat-hint"><?= e(plural($t['payment_count'], 'payment')) ?></span></div>
+    <?php if ($t['refunds'] > 0): ?>
+        <div class="stat"><span class="stat-label">Refunds for returns</span><strong class="stat-value">−<?= e($money($t['refunds'])) ?></strong>
+            <span class="stat-hint"><?= e(plural($t['refund_count'], 'cash refund')) ?></span></div>
+    <?php endif; ?>
     <div class="stat stat-highlight"><span class="stat-label">Total cash received</span><strong class="stat-value"><?= e($money($t['received'])) ?></strong>
-        <span class="stat-hint">Cash sales + utang payments = collected revenue</span></div>
+        <span class="stat-hint">Cash sales + utang payments<?= $t['refunds'] > 0 ? ' − refunds' : '' ?> = collected revenue</span></div>
 </div>
 
 <h3 class="section-title">Profit on that money</h3>
@@ -80,7 +84,8 @@ require APP_ROOT . '/app/Views/layout/header.php';
     <div class="stat"><span class="stat-label">Receivables (utang to collect)</span><strong class="stat-value"><?= e($money($receivables)) ?></strong>
         <span class="stat-hint"><?= $endsToday ? 'Owed by customers now' : 'Owed at the end of ' . e(format_datetime($to, 'M j, Y')) ?></span></div>
     <div class="stat"><span class="stat-label">Utang given in the period</span><strong class="stat-value"><?= e($money($t['utang'])) ?></strong>
-        <span class="stat-hint"><?= e(plural($t['utang_count'], 'utang', 'utang')) ?>; counts as cash only when paid</span></div>
+        <span class="stat-hint"><?= e(plural($t['utang_count'], 'utang', 'utang')) ?>; counts as cash only when paid<?= $t['utang_returned'] > 0
+            ? '. ' . e($money($t['utang_returned'])) . ' was taken off utang by returns' : '' ?></span></div>
     <div class="stat"><span class="stat-label">Inventory value now</span><strong class="stat-value"><?= e($money($inventory['value'])) ?></strong>
         <span class="stat-hint">Puhunan on the shelves, at cost</span></div>
     <div class="stat"><span class="stat-label">Stock purchases in the period</span><strong class="stat-value"><?= e($money($flow['opening'] + $flow['purchases'])) ?></strong>
@@ -91,13 +96,15 @@ require APP_ROOT . '/app/Views/layout/header.php';
     <p><strong>How these are worked out.</strong> Only money actually received counts: a cash sale when it is made, an utang when it is paid
         (partly or fully), each peso once. Total cash received = cash sales + utang payments. Cost of goods sold = the saved purchase cost of
         cash sales + for each utang payment, its share of that utang’s cost (payment ÷ utang total × utang cost). Gross profit = cash received −
-        cost of goods sold. Net profit = gross profit − the operating expenses recorded in the period. Voided sales, utang and payments are left out.</p>
+        cost of goods sold. Net profit = gross profit − the operating expenses recorded in the period. Voided sales, utang and payments are left out.
+        Returns count on the day of the return: a cash refund comes off the cash received, and the cost of the returned items comes off the cost of
+        goods sold (damaged returned items are counted as a stock loss instead). Past days never change because of a later return.</p>
     <p><strong>Net profit is only as complete as the expenses you record.</strong> Stock losses (below) are not included in either profit.</p>
 </div>
 
 <h2 class="section-title"><?= e(ReportService::GROUPS[$group]) ?> totals</h2>
 <?php if ($rows === []): ?>
-    <p class="muted">No money received, utang or expenses in this period.</p>
+    <p class="muted">No money received, utang, returns or expenses in this period.</p>
 <?php else: ?>
     <div class="table-wrap">
         <table class="table">
@@ -106,6 +113,7 @@ require APP_ROOT . '/app/Views/layout/header.php';
                     <th scope="col"><?= $group === 'day' ? 'Day' : ($group === 'week' ? 'Week' : 'Month') ?></th>
                     <th scope="col" class="num hide-sm">Cash sales</th>
                     <th scope="col" class="num hide-sm">Utang payments</th>
+                    <th scope="col" class="num hide-sm">Refunds</th>
                     <th scope="col" class="num">Cash received</th>
                     <th scope="col" class="num hide-sm">Cost of goods</th>
                     <th scope="col" class="num">Gross profit</th>
@@ -125,6 +133,7 @@ require APP_ROOT . '/app/Views/layout/header.php';
                         <td class="nowrap"><a href="<?= e($link) ?>"><?= e($periodLabel($row['period_start'])) ?></a></td>
                         <td class="num hide-sm"><?= e($money($row['cash_sales'])) ?></td>
                         <td class="num hide-sm"><?= e($money($row['payments'])) ?></td>
+                        <td class="num hide-sm"><?= $row['refunds'] > 0 ? '−' . e($money($row['refunds'])) : e($money(0)) ?></td>
                         <td class="num"><strong><?= e($money($row['received'])) ?></strong></td>
                         <td class="num hide-sm"><?= e($money($row['cogs'])) ?></td>
                         <td class="num"><?= e($money($row['gross'])) ?></td>
@@ -139,6 +148,7 @@ require APP_ROOT . '/app/Views/layout/header.php';
                     <th scope="row">Total</th>
                     <td class="num hide-sm"><strong><?= e($money($t['cash_sales'])) ?></strong></td>
                     <td class="num hide-sm"><strong><?= e($money($t['payments'])) ?></strong></td>
+                    <td class="num hide-sm"><strong><?= $t['refunds'] > 0 ? '−' . e($money($t['refunds'])) : e($money(0)) ?></strong></td>
                     <td class="num"><strong><?= e($money($t['received'])) ?></strong></td>
                     <td class="num hide-sm"><strong><?= e($money($t['cogs'])) ?></strong></td>
                     <td class="num"><strong><?= e($money($t['gross'])) ?></strong></td>

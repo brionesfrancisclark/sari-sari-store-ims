@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Core\Auth;
 use App\Core\Money;
 use App\Core\Period;
+use App\Services\BackupService;
 use App\Services\CustomerService;
 use App\Services\ProductService;
 use App\Services\ReportService;
@@ -49,6 +50,7 @@ $money = static fn (int $centavos): string => Money::format($centavos);
 $tipLines = static fn (array $row): array => $row['received'] === 0
     ? ['No money received']
     : ['Cash received ' . $money($row['received']), 'Cash sales ' . $money($row['cash_sales']),
+        ...($row['refunds'] > 0 ? ['Refunds −' . $money($row['refunds'])] : []),
         'Utang payments ' . $money($row['payments']), 'Gross profit ' . $money($row['gross'])];
 
 $dailyPoints = [];
@@ -57,7 +59,7 @@ foreach ($daily as $row) {
     $inPeriod = $row['period_start'] >= $from;
     $dailyPoints[] = [
         'date' => $row['period_start'],
-        'value' => $row['received'],
+        'value' => max(0, $row['received']),   // a day of only refunds draws no bar (its tip shows the figure)
         'muted' => !$inPeriod,
         'tip' => array_merge([format_datetime($row['period_start'], 'D, M j, Y')], $tipLines($row)),
     ];
@@ -74,7 +76,7 @@ foreach ($monthly as $row) {
     $isCurrent = substr($row['period_start'], 0, 7) === substr($today, 0, 7);
     $monthlyPoints[] = [
         'date' => $row['period_start'],
-        'value' => $row['received'],
+        'value' => max(0, $row['received']),   // a day of only refunds draws no bar (its tip shows the figure)
         'tip' => array_merge([format_datetime($row['period_start'], 'F Y') . ($isCurrent ? ' (so far)' : '')], $tipLines($row)),
     ];
     if ($row['received'] > 0 && ($bestMonth === null || $row['received'] > $bestMonth['received'])) {
@@ -101,6 +103,10 @@ $categoryRows = array_map(static fn (array $c): array => [
     'tip' => [$c['name'], 'Value sold ' . $money($c['sales']), 'Margin ' . $money($c['profit']), number_format($c['units']) . ' units sold'],
 ], $categories);
 
+// The daily backup, if none was made in the last day (by Task Scheduler or an earlier visit).
+$autoBackup = BackupService::autoBackupIfDue();
+$backupHealth = BackupService::health();
+
 $monthRange = date('j') === '1' ? date('M j') : date('M 1 – j');
 $alertsLink = url('reports/inventory.php');
 
@@ -109,6 +115,14 @@ $activeNav = 'dashboard';
 $pageScripts = ['js/charts.js'];
 require APP_ROOT . '/app/Views/layout/header.php';
 ?>
+<?php if ($autoBackup !== null): ?>
+    <div class="alert alert-info" role="status">A backup was made automatically (<?= e(basename($autoBackup)) ?>). <a href="<?= e(url('account/backups.php')) ?>">Backups</a></div>
+<?php endif; ?>
+<?php if ($backupHealth['level'] !== 'ok'): ?>
+    <div class="alert alert-<?= $backupHealth['level'] === 'warning' ? 'warning' : 'error' ?>" role="alert">
+        <strong>Backup:</strong> <?= e($backupHealth['message']) ?> <a href="<?= e(url('account/backups.php')) ?>">Make a backup now</a>
+    </div>
+<?php endif; ?>
 <div class="dash-bar">
     <h2 class="report-title"><?= e($period->preset === 'custom' ? 'Custom dates' : $periodName) ?> · <?= e($period->label()) ?></h2>
     <?= period_chips($period, $periods) ?>

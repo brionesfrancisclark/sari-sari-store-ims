@@ -159,6 +159,7 @@ function migration_present(PDO $pdo, string $database, string $version): bool
         '0004_theme_and_password_recovery' => ['admin', 'theme'],
         '0005_customers_utang_payments_expenses' => ['sales', 'customer_id'],
         '0006_cigarettes_category' => ['products', 'brand'],
+        '0007_returns_and_repacks' => ['stock_movements', 'conversion_id'],
     ];
     if (!isset($markers[$version])) {
         return false;

@@ -55,3 +55,7 @@ $layoutTheme = Theme::forAdmin();
     </header>
     <main class="content" id="content" tabindex="-1">
 <?php require APP_ROOT . '/app/Views/partials/flash.php'; ?>
+<?php if (!in_array($activeNav, ['backups', 'dashboard'], true) && ($layoutBackup = App\Services\BackupService::health())['level'] === 'danger'): ?>
+    <div class="alert alert-error no-print" role="alert"><strong>Backup:</strong> <?= e($layoutBackup['message']) ?>
+        <a href="<?= e(url('account/backups.php')) ?>">Backups</a></div>
+<?php endif; ?>
