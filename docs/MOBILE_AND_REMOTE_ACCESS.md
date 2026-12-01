@@ -61,6 +61,18 @@ internet it does not exist.
 - In the Tailscale admin console (login.tailscale.com > DNS), turn on **MagicDNS** and **HTTPS Certificates**.
 
 **B2. Add the app-only Apache site** (so that the tunnel can reach the store system and nothing else)
+
+Quickest way: open Command Prompt **as administrator**, then run
+```
+cd /d C:\xampp\htdocs\sarisari
+tools\remote-access.bat install
+```
+It copies the site with your real folder, switches on page compression, keeps a copy of
+`httpd.conf`, and puts everything back if Apache does not accept the change. Then restart Apache in
+the XAMPP Control Panel and double-click `tools\remote-access.bat` to check everything: it prints
+the address for your phone and warns about anything left to do.
+
+Or by hand:
 1. Copy `deploy\apache-remote-access.conf` to `C:\xampp\apache\conf\extra\sarisari-remote.conf`.
 2. Open `C:\xampp\apache\conf\httpd.conf` in Notepad and add at the very end:
    `Include conf/extra/sarisari-remote.conf`
