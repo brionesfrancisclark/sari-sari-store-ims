@@ -51,7 +51,7 @@ if (proc_close($process) !== 0) {
 
 require __DIR__ . '/lib.php';
 // The backup tests come last: they restore a backup over the test database.
-foreach (['test_returns.php', 'test_repacks.php', 'test_backups.php'] as $file) {
+foreach (['test_returns.php', 'test_repacks.php', 'test_mobile.php', 'test_backups.php'] as $file) {
     require __DIR__ . '/' . $file;
 }
 $code = t_summary();

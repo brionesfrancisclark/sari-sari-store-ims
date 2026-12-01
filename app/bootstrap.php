@@ -84,12 +84,21 @@ if (PHP_SAPI !== 'cli') {
         'httponly' => true,
         'samesite' => 'Strict',
     ]);
-    session_start();
+    // The app's manifest, service worker and offline page (APP_STATELESS) hold no data and need no session.
+    if (!defined('APP_STATELESS')) {
+        session_start();
+    }
 
     // Only this app's own scripts may run. Images may also come from web links (product images)
     // and blob: (the preview of a photo before upload). No framing by other sites; no caching.
+    // The app manifest and the service worker must come from this site too.
     header("Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
-        . "img-src 'self' data: blob: https: http:; form-action 'self'; frame-ancestors 'none'; base-uri 'self'; object-src 'none'");
+        . "img-src 'self' data: blob: https: http:; manifest-src 'self'; worker-src 'self'; form-action 'self'; "
+        . "frame-ancestors 'none'; base-uri 'self'; object-src 'none'");
+    // Reached over HTTPS (directly or through a secure tunnel, see is_https()): browsers keep using HTTPS for this address.
+    if (is_https()) {
+        header('Strict-Transport-Security: max-age=31536000');
+    }
     header('X-Content-Type-Options: nosniff');
     header('X-Frame-Options: DENY');
     header('Referrer-Policy: same-origin');

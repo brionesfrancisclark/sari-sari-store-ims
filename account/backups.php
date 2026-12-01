@@ -55,8 +55,14 @@ if (is_post()) {
 }
 
 $health = BackupService::health();
-$status = BackupService::status();
-$backups = BackupService::list();
+try {
+    $status = BackupService::status();
+    $backups = BackupService::list();
+} catch (Throwable $e) {
+    // The backup folder cannot be used: health() already says why at the top of the page.
+    $status = [];
+    $backups = [];
+}
 $keepAuto = max(1, (int) config('backup.keep_auto', 14));
 $copyTo = (string) config('backup.copy_to', '');
 $totalSize = array_sum(array_column($backups, 'size'));

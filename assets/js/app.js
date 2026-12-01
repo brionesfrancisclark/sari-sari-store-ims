@@ -9,6 +9,9 @@
  *   that sent it shows a spinner until the next page arrives
  * - messages can be closed; an image that fails to load shows its placeholder
  * - forms with data-autosubmit (e.g. "Rows per page") apply a choice at once; their button is hidden
+ * - on phones, a table too wide for the screen is shown as one card per row
+ * - the service worker is registered (so the system can be installed as an app), and without a
+ *   connection a notice is shown and forms are not sent (nothing could be saved)
  * Everything still works without this script: the server checks every form again.
  */
 (() => {
@@ -32,16 +35,15 @@
 
     // ---------- Sidebar ----------
 
-    const menuButton = document.querySelector('[data-sidebar-toggle]');
+    // The menu button in the top bar, and "Menu" in the bottom navigation on phones.
+    const menuButtons = document.querySelectorAll('[data-sidebar-toggle]');
     const setMenuOpen = (open) => {
         body.classList.toggle('sidebar-open', open);
-        if (menuButton) {
-            menuButton.setAttribute('aria-expanded', String(open));
-        }
+        menuButtons.forEach((button) => button.setAttribute('aria-expanded', String(open)));
     };
-    if (menuButton) {
-        menuButton.addEventListener('click', () => setMenuOpen(!body.classList.contains('sidebar-open')));
-    }
+    menuButtons.forEach((button) => {
+        button.addEventListener('click', () => setMenuOpen(!body.classList.contains('sidebar-open')));
+    });
     document.querySelectorAll('[data-sidebar-close]').forEach((element) => {
         element.addEventListener('click', () => setMenuOpen(false));
     });
@@ -412,4 +414,99 @@
         });
         form.addEventListener('change', () => form.requestSubmit());
     });
+
+    // ---------- Tables on phones ----------
+    // A table that does not fit the screen becomes one card per row (CSS: .table.is-stacked), each
+    // value labelled with its column heading. Tables that fit stay tables; wider screens are unchanged.
+
+    const phone = window.matchMedia('(max-width: 639px)');
+    const labelCells = (table) => {
+        const headings = [...table.querySelectorAll('thead th')].map((th) => th.textContent.replace(/\s+/g, ' ').trim());
+        table.querySelectorAll('tbody tr, tfoot tr').forEach((row) => {
+            let column = 0;
+            [...row.children].forEach((cell) => {
+                if (!cell.hasAttribute('data-label')) {
+                    cell.setAttribute('data-label', headings[column] || '');
+                }
+                column += Number(cell.getAttribute('colspan') || 1);
+            });
+        });
+    };
+    const stackTables = () => {
+        document.querySelectorAll('.table-wrap > .table').forEach((table) => {
+            if (table.closest('[data-no-stack]')) {
+                return;
+            }
+            table.classList.remove('is-stacked');
+            const wrap = table.parentElement;
+            if (phone.matches && wrap.offsetParent !== null && wrap.scrollWidth > wrap.clientWidth + 1) {
+                labelCells(table);
+                table.classList.add('is-stacked');
+            }
+        });
+    };
+    stackTables();
+    phone.addEventListener('change', stackTables);
+    let resizeTimer = null;
+    window.addEventListener('resize', () => {
+        window.clearTimeout(resizeTimer);
+        resizeTimer = window.setTimeout(stackTables, 150);
+    });
+    // Tables inside "Show as a table" open later: check them when they are opened.
+    document.querySelectorAll('details').forEach((details) => details.addEventListener('toggle', stackTables));
+
+    // ---------- On-screen keyboard (phones) ----------
+    // The keyboard is open when a text field has focus and the visible area has become clearly
+    // smaller than the tallest it has been. Then the bottom navigation steps aside (CSS: .keyboard-open).
+
+    if (window.visualViewport) {
+        const viewport = window.visualViewport;
+        let tallest = viewport.height;
+        const isTyping = () => {
+            const field = document.activeElement;
+            return field !== null && field.matches('input:not([type="checkbox"]):not([type="radio"]):not([type="button"]):not([type="submit"]), select, textarea');
+        };
+        const checkKeyboard = () => {
+            tallest = Math.max(tallest, viewport.height);
+            body.classList.toggle('keyboard-open', isTyping() && viewport.height < tallest * 0.8);
+        };
+        viewport.addEventListener('resize', checkKeyboard);
+        document.addEventListener('focusin', checkKeyboard);
+        document.addEventListener('focusout', () => window.setTimeout(checkKeyboard, 50));
+        window.addEventListener('orientationchange', () => { tallest = 0; window.setTimeout(checkKeyboard, 300); });
+    }
+
+    // ---------- Installable app (service worker) ----------
+    // Only static files (styles, scripts, icons) are kept on the phone; every page and every figure
+    // always comes from the store's database. Browsers allow this only over HTTPS (or on the computer itself).
+
+    if ('serviceWorker' in navigator && window.isSecureContext && body.dataset.sw) {
+        window.addEventListener('load', () => {
+            navigator.serviceWorker.register(body.dataset.sw, { scope: body.dataset.base }).catch(() => {
+                // Not installable here (e.g. an old browser): the system works the same in the browser.
+            });
+        });
+    }
+
+    // ---------- No connection ----------
+
+    const offlineBanner = document.querySelector('[data-offline-banner]');
+    const showConnection = () => {
+        if (offlineBanner) {
+            offlineBanner.hidden = navigator.onLine !== false;
+        }
+    };
+    window.addEventListener('online', showConnection);
+    window.addEventListener('offline', showConnection);
+    showConnection();
+    // A form sent without a connection would be lost: stop it and say why. (Capture phase, before the
+    // other submit handlers, so the form is not marked as sent and can be sent again once online.)
+    document.addEventListener('submit', (event) => {
+        if (navigator.onLine === false && !event.target.matches('[data-theme-toggle]')) {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            showConnection();
+            window.alert('No connection to the store system. Nothing was sent or saved. Try again when the connection is back.');
+        }
+    }, true);
 })();

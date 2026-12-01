@@ -634,3 +634,55 @@ function json_data(mixed $data): string
 {
     return json_encode($data, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
 }
+
+/** A time for activity lists: "3:45 PM" today, "Nov 30, 3:45 PM" on other days. */
+function activity_time(string $at): string
+{
+    return substr($at, 0, 10) === date('Y-m-d') ? format_datetime($at, 'g:i A') : format_datetime($at, 'M j, g:i A');
+}
+
+/**
+ * One line of "Recent transactions" (a row from ReportService::recentTransactions()): what it was,
+ * who, when, and its amount: money in (cash sale, utang payment), not yet money (utang), or money
+ * back (a return's refund).
+ */
+function activity_transaction(array $t): string
+{
+    $voided = $t['status'] === 'voided';
+    [$label, $number, $href] = match ($t['kind']) {
+        'cash' => ['Cash sale', sale_number($t['id'], 'cash'), url('sales/view.php?id=' . $t['id'])],
+        'credit' => ['Utang', sale_number($t['id'], 'credit'), url('sales/view.php?id=' . $t['id'])],
+        'payment' => ['Utang payment', payment_number($t['id']), url('payments/view.php?id=' . $t['id'])],
+        default => ['Return', return_number($t['id']), url('receipts/return.php?id=' . $t['id'])],
+    };
+    [$amount, $class, $note] = match ($t['kind']) {
+        'cash', 'payment' => ['+' . Money::format($t['amount']), 'text-success', 'cash received'],
+        'credit' => [Money::format($t['amount']), 'muted', 'to be paid'],
+        default => [$t['refund'] > 0 ? '−' . Money::format($t['refund']) : Money::format($t['credit']), $t['refund'] > 0 ? 'text-danger' : 'muted',
+            $t['refund'] > 0 ? 'refunded' . ($t['credit'] > 0 ? ', ' . Money::format($t['credit']) . ' off utang' : '') : 'off the utang'],
+    };
+    return '<li class="activity-item' . ($voided ? ' is-voided' : '') . '">'
+        . '<span class="activity-main"><a href="' . e($href) . '">' . e($label) . ' ' . e($number) . '</a>'
+        . ($voided ? ' <span class="badge badge-muted">Voided</span>' : '')
+        . '<span class="activity-meta">' . e(activity_time($t['at'])) . ($t['customer'] !== null ? ' · ' . e($t['customer']) : '') . '</span></span>'
+        . '<span class="activity-amount"><strong class="' . ($voided ? 'strike muted' : $class) . '">' . e($amount) . '</strong>'
+        . '<span class="activity-meta">' . e($note) . '</span></span></li>';
+}
+
+/** One line of "Recent stock movements" (a row from InventoryService::history()). */
+function activity_movement(array $m): string
+{
+    $change = (int) $m['qty_change'];
+    $label = ((($m['sale_type'] ?? null) === 'credit' ? ['sale' => 'Utang', 'sale_void' => 'Utang void'] : [])
+        + (($m['return_sale_type'] ?? null) === 'credit' ? ['sale_return' => 'Utang return'] : []))[$m['type']]
+        ?? InventoryService::TYPES[$m['type']] ?? $m['type'];
+    if ($m['reason'] !== null) {
+        $label .= ' · ' . (InventoryService::REASONS[$m['reason']] ?? $m['reason']);
+    }
+    return '<li class="activity-item">'
+        . '<span class="activity-main"><a href="' . e(url('products/view.php?id=' . (int) $m['product_id'])) . '">' . e($m['product_name']) . '</a>'
+        . '<span class="activity-meta">' . e(activity_time($m['created_at'])) . ' · ' . e($label) . '</span></span>'
+        . '<span class="activity-amount"><strong class="' . ($change > 0 ? 'text-success' : ($change < 0 ? 'text-danger' : 'muted')) . '">'
+        . e($change === 0 ? '±0' : qty_change($change)) . '</strong>'
+        . '<span class="activity-meta">' . number_format((int) $m['qty_after']) . ' ' . e($m['unit']) . ' left</span></span></li>';
+}

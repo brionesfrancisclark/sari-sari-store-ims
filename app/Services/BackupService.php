@@ -318,7 +318,13 @@ final class BackupService
      */
     public static function health(): array
     {
-        $status = self::status();
+        // Shown on every page: a backup folder that cannot be used is reported here, never an error page.
+        try {
+            $status = self::status();
+        } catch (\Throwable $e) {
+            error_log('Backup status could not be read: ' . $e->getMessage());
+            return ['level' => 'danger', 'message' => 'Backups cannot be saved: ' . $e->getMessage(), 'last' => null, 'hours' => null, 'failure' => null];
+        }
         $last = $status['last_success'] ?? null;
         $failure = $status['last_failure'] ?? null;
         $hours = $last === null ? null : (time() - strtotime($last['at'])) / 3600;
@@ -345,15 +351,16 @@ final class BackupService
         if (!config('backup.auto_on_open', true)) {
             return null;
         }
-        $status = self::status();
-        $lastAt = $status['last_success']['at'] ?? null;
-        $failedAt = $status['last_failure']['at'] ?? null;
-        $due = $lastAt === null || strtotime($lastAt) < time() - 24 * 3600;
-        $recentFailure = $failedAt !== null && strtotime($failedAt) > time() - 3600;
-        if (!$due || $recentFailure) {
-            return null;
-        }
+        // Never stops the dashboard: any problem is logged and shown by health() instead.
         try {
+            $status = self::status();
+            $lastAt = $status['last_success']['at'] ?? null;
+            $failedAt = $status['last_failure']['at'] ?? null;
+            $due = $lastAt === null || strtotime($lastAt) < time() - 24 * 3600;
+            $recentFailure = $failedAt !== null && strtotime($failedAt) > time() - 3600;
+            if (!$due || $recentFailure) {
+                return null;
+            }
             return self::make('auto');
         } catch (\Throwable $e) {
             error_log('Automatic backup failed: ' . $e->getMessage());
@@ -415,8 +422,8 @@ final class BackupService
     public static function folder(): string
     {
         $folder = (string) (getenv('SARISARI_BACKUP_DIR') ?: APP_ROOT . '/' . self::FOLDER);
-        if (!is_dir($folder)) {
-            mkdir($folder, 0775, true);
+        if (!is_dir($folder) && !@mkdir($folder, 0775, true) && !is_dir($folder)) {
+            throw new RuntimeException("the backup folder {$folder} does not exist and cannot be created (check its permissions).");
         }
         return $folder;
     }

@@ -1,0 +1,20 @@
+# Cloudflare Tunnel for the Sari-Sari Store system (option B3 in docs/MOBILE_AND_REMOTE_ACCESS.md).
+# Copy to C:\Users\<you>\.cloudflared\config.yml and replace the three values in <...>.
+#
+# The tunnel goes OUT from the store computer to Cloudflare: no router port forwarding, and the
+# computer's address stays hidden. Cloudflare provides the HTTPS certificate.
+#
+# REQUIRED: in the Cloudflare Zero Trust dashboard, protect the hostname with an Access
+# application (Access > Applications > Self-hosted, policy "Emails: <your email>"), so only you
+# can even reach the login page. Without it, anyone on the internet can reach the login page.
+
+tunnel: <TUNNEL-ID>
+credentials-file: C:\Users\<you>\.cloudflared\<TUNNEL-ID>.json
+
+ingress:
+  # Only the store system, and only through the app-only Apache site (deploy/apache-remote-access.conf).
+  - hostname: <tindahan.example.com>
+    path: ^/sarisari(/.*)?$
+    service: http://127.0.0.1:8081
+  # Everything else (phpMyAdmin, XAMPP pages, other paths and hostnames) is refused.
+  - service: http_status:404

@@ -3164,3 +3164,332 @@ tr.is-voided td {
         display: none !important;
     }
 }
+
+/* ==========================================================================
+   Phones and the installed app (Phase 11). Everything below only changes small or touch
+   screens and the installed app; the desktop layout is unchanged.
+   ========================================================================== */
+
+:root {
+    --bottom-nav-h: 60px;
+}
+
+/* ---------- Dashboard: refresh bar, activity lists ---------- */
+
+.refresh-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 12px;
+    align-items: center;
+    justify-content: space-between;
+    margin: 0 0 14px;
+    font-size: 0.875rem;
+    color: var(--text-muted);
+}
+
+.refresh-bar.is-refreshing {
+    opacity: 0.6;
+}
+
+.activity-list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.activity-item {
+    display: flex;
+    gap: 12px;
+    align-items: flex-start;
+    justify-content: space-between;
+    padding: 10px 16px;
+    border-top: 1px solid var(--border);
+}
+
+.activity-main,
+.activity-amount {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+
+.activity-main a {
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.activity-amount {
+    flex: none;
+    align-items: flex-end;
+    text-align: right;
+}
+
+.activity-meta {
+    font-size: 0.8125rem;
+    color: var(--text-muted);
+}
+
+.activity-item.is-voided .activity-main a {
+    text-decoration: line-through;
+}
+
+@media (max-width: 639px) {
+    /* Today's sales across the whole width: the first figure an owner looks for. */
+    .stat-grid-dash > .stat:first-child {
+        grid-column: 1 / -1;
+    }
+
+    .stat-value {
+        overflow-wrap: anywhere;
+    }
+}
+
+/* ---------- Bottom navigation (phones and tablets; the sidebar stays the full menu) ---------- */
+
+.bottom-nav {
+    position: fixed;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 26;
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    padding-bottom: env(safe-area-inset-bottom);
+    background: var(--surface);
+    border-top: 1px solid var(--border);
+    box-shadow: 0 -2px 10px rgb(0 0 0 / 0.06);
+}
+
+.bottom-nav-link {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    align-items: center;
+    justify-content: center;
+    min-height: var(--bottom-nav-h);
+    padding: 6px 2px;
+    font: inherit;
+    font-size: 0.72rem;
+    font-weight: 600;
+    color: var(--text-muted);
+    text-decoration: none;
+    background: none;
+    border: 0;
+    cursor: pointer;
+}
+
+.bottom-nav-link .icon {
+    width: 22px;
+    height: 22px;
+}
+
+.bottom-nav-link.is-active,
+.bottom-nav-link:hover {
+    color: var(--primary);
+}
+
+.has-bottom-nav .main {
+    padding-bottom: calc(var(--bottom-nav-h) + env(safe-area-inset-bottom));
+}
+
+/* The sale screen's total bar sits just above the bottom navigation. */
+.has-bottom-nav .pos-bar {
+    bottom: calc(var(--bottom-nav-h) + 10px + env(safe-area-inset-bottom));
+}
+
+/* While the phone's on-screen keyboard is open, it needs the room: hide the bottom navigation.
+   (app.js sets .keyboard-open only when a field has focus AND the visible screen has shrunk, so a
+   field focused on its own, e.g. the sale screen's search box for a barcode scanner, keeps it.) */
+@media (max-width: 959px) {
+    .keyboard-open .bottom-nav {
+        display: none;
+    }
+}
+
+@media (min-width: 960px) {
+    .bottom-nav {
+        display: none;
+    }
+
+    .has-bottom-nav .main {
+        padding-bottom: 0;
+    }
+
+    .has-bottom-nav .pos-bar {
+        bottom: 12px;
+    }
+}
+
+/* iPhones with a notch or home bar: keep content and the menu clear of them. */
+.topbar {
+    padding-top: max(8px, env(safe-area-inset-top));
+}
+
+.sidebar {
+    padding-bottom: max(16px, env(safe-area-inset-bottom));
+}
+
+/* ---------- Tables on phones: a table too wide for the screen becomes one card per row ---------- */
+/* app.js adds .is-stacked only to tables that would otherwise scroll sideways, and copies each
+   column heading into its cells (data-label). Tables that fit stay tables. */
+
+@media (max-width: 639px) {
+    .table.is-stacked thead {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip: rect(0 0 0 0);
+        white-space: nowrap;
+    }
+
+    .table.is-stacked,
+    .table.is-stacked tbody,
+    .table.is-stacked tfoot,
+    .table.is-stacked tr {
+        display: block;
+        width: 100%;
+    }
+
+    .table.is-stacked tr {
+        padding: 10px 14px;
+        border-bottom: 1px solid var(--border);
+    }
+
+    .table.is-stacked tbody tr:last-child {
+        border-bottom: 0;
+    }
+
+    .table.is-stacked tfoot tr {
+        border-top: 2px solid var(--border-strong);
+    }
+
+    .table.is-stacked td,
+    .table.is-stacked th {
+        display: block;
+        width: auto;
+        padding: 3px 0;
+        overflow: hidden;   /* contains the floated label */
+        text-align: right;
+        white-space: normal;
+        background: none;
+        border: 0;
+    }
+
+    /* The column heading on the left; the cell's content, whatever it holds, on the right. */
+    .table.is-stacked td::before,
+    .table.is-stacked th[data-label]::before {
+        content: attr(data-label);
+        float: left;
+        max-width: 45%;
+        margin-right: 12px;
+        font-size: 0.8125rem;
+        font-weight: 600;
+        color: var(--text-muted);
+        text-align: left;
+    }
+
+    /* The first cell names the row (product, receipt, date...): shown as the card's title. */
+    .table.is-stacked td:first-child,
+    .table.is-stacked th:first-child {
+        display: block;
+        padding-bottom: 4px;
+        font-weight: 600;
+        text-align: left;
+    }
+
+    .table.is-stacked td:first-child::before,
+    .table.is-stacked th:first-child::before {
+        content: none;
+    }
+
+    .table.is-stacked td:empty,
+    .table.is-stacked td.hide-sm,
+    .table.is-stacked th.hide-sm,
+    .table.is-stacked td[data-label=""]:not(:first-child):not(:has(*)) {
+        display: none;
+    }
+
+    .table.is-stacked .product-cell {
+        justify-content: flex-start;
+    }
+
+    .table-wrap:has(> .table.is-stacked)::after,
+    .table-wrap:has(> .table.is-stacked)::before {
+        display: none;
+    }
+}
+
+/* ---------- Touch screens: everything that is tapped is at least 44 px high ---------- */
+
+@media (pointer: coarse) {
+    .chip,
+    .btn-sm,
+    .input-sm,
+    .pagination .btn,
+    .period-chips .input,
+    .period-chips .btn,
+    .filters .input,
+    .filters .btn {
+        min-height: 44px;
+    }
+
+    .choice input[type="radio"],
+    .choice input[type="checkbox"] {
+        width: 22px;
+        height: 22px;
+    }
+}
+
+@media (pointer: coarse) and (max-width: 899px) {
+    .line-remove {
+        top: 8px;
+        right: 4px;
+        width: 44px;
+        height: 44px;
+    }
+
+    .line-product {
+        padding-right: 52px;
+    }
+}
+
+/* ---------- Offline notice ---------- */
+
+.offline-banner {
+    position: sticky;
+    top: 60px;
+    z-index: 19;
+    padding: 10px 16px;
+    font-size: 0.9rem;
+    font-weight: 600;
+    color: #fff;
+    text-align: center;
+    background: var(--danger, #b42318);
+}
+
+.offline-banner[hidden] {
+    display: none;
+}
+
+/* Installed app (standalone): no browser bar, so show the page's own back links more clearly. */
+@media (display-mode: standalone) {
+    .back-link a {
+        display: inline-flex;
+        min-height: 44px;
+        align-items: center;
+    }
+}
+
+@media print {
+    .bottom-nav,
+    .offline-banner,
+    .refresh-bar {
+        display: none !important;
+    }
+
+    .has-bottom-nav .main {
+        padding-bottom: 0;
+    }
+}

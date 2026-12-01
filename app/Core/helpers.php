@@ -216,9 +216,28 @@ function customer_number(int $id): string
     return 'C-' . str_pad((string) $id, 4, '0', STR_PAD_LEFT);
 }
 
+/**
+ * Did this request reach the system over HTTPS? Directly (Apache with a certificate), or through
+ * a secure tunnel running on this same computer (Tailscale Serve, Cloudflare Tunnel): the tunnel
+ * ends HTTPS and passes the request on from 127.0.0.1, saying so in X-Forwarded-Proto, or arriving
+ * under a name listed in app.https_hosts. Only requests from this computer itself are believed:
+ * a phone on the Wi-Fi cannot pretend.
+ */
 function is_https(): bool
 {
-    return !empty($_SERVER['HTTPS']) && strtolower((string) $_SERVER['HTTPS']) !== 'off';
+    if (!empty($_SERVER['HTTPS']) && strtolower((string) $_SERVER['HTTPS']) !== 'off') {
+        return true;
+    }
+    if (!in_array($_SERVER['REMOTE_ADDR'] ?? '', ['127.0.0.1', '::1'], true)) {
+        return false;
+    }
+    $proto = strtolower(trim(explode(',', (string) ($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? ''))[0]));
+    if ($proto === 'https') {
+        return true;
+    }
+    $host = strtolower((string) preg_replace('/:\d+$/', '', (string) ($_SERVER['HTTP_HOST'] ?? '')));
+    $https = array_map(static fn (mixed $h): string => strtolower(trim((string) $h)), (array) config('app.https_hosts', []));
+    return $host !== '' && in_array($host, $https, true);
 }
 
 function not_found(string $message): never

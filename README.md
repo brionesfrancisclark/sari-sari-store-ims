@@ -16,6 +16,8 @@ cash-basis profit reports. One admin account. PHP 8 + MariaDB on XAMPP; no frame
 - Cash-basis reports: money received, cost of goods sold, gross and net profit, receivables, expenses
 - Dashboard, light and dark theme, phone-friendly pages
 - Backups: automatic daily backups, a Backups page to make and download them, warnings when a backup is overdue or failed
+- Phones: every page works on a phone (bottom navigation, lists as cards), a monitoring dashboard that refreshes by itself,
+  installable as an app (Android and iPhone), and secure access from anywhere. See [docs/MOBILE_AND_REMOTE_ACCESS.md](docs/MOBILE_AND_REMOTE_ACCESS.md)
 
 ## Setup on a new computer (Windows + XAMPP)
 

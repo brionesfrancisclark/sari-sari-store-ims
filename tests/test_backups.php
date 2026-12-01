@@ -156,6 +156,20 @@ t_test('A failed backup is recorded, so the warning shows it', function (): void
     });
 });
 
+t_test('A backup folder that cannot be created never breaks a page: it shows as a backup warning', function (): void {
+    $previous = getenv('SARISARI_BACKUP_DIR');
+    putenv('SARISARI_BACKUP_DIR=/proc/no-such-place/backups');   // can never be created
+    try {
+        $health = BackupService::health();
+        t_eq('danger', $health['level'], 'health level');
+        t_true(str_contains($health['message'], 'cannot be created'), 'says why: ' . $health['message']);
+        t_eq(null, BackupService::autoBackupIfDue(), 'the dashboard check returns quietly');
+        t_throws(fn () => BackupService::make('manual'), 'cannot be created', RuntimeException::class);
+    } finally {
+        putenv('SARISARI_BACKUP_DIR=' . $previous);
+    }
+});
+
 t_test('Two backups at the same time: the second is refused, not mixed into the first', function (): void {
     $lock = fopen(BackupService::folder() . '/.backup.lock', 'c');
     flock($lock, LOCK_EX);

@@ -23,16 +23,17 @@ $layoutTheme = Theme::forAdmin();
 <html lang="en"<?= Theme::attribute($layoutTheme) ?>>
 <head>
     <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <title><?= e($pageTitle) ?> · <?= e($storeName) ?></title>
     <link rel="icon" href="<?= e(asset('img/logo.svg')) ?>" type="image/svg+xml">
+<?php require APP_ROOT . '/app/Views/partials/app-head.php'; ?>
     <link rel="stylesheet" href="<?= e(asset('css/app.css')) ?>">
     <script src="<?= e(asset('js/app.js')) ?>" defer></script>
 <?php foreach ($pageScripts ?? [] as $pageScript): ?>
     <script src="<?= e(asset($pageScript)) ?>" defer></script>
 <?php endforeach; ?>
 </head>
-<body>
+<body class="has-bottom-nav" data-sw="<?= e(url('sw.php')) ?>" data-base="<?= e(url()) ?>">
 <a class="skip-link" href="#content">Skip to content</a>
 <aside class="sidebar" id="sidebar">
     <a class="brand" href="<?= e(url('index.php')) ?>"><?= icon('store') ?><span><?= e($storeName) ?></span></a>
@@ -43,6 +44,7 @@ $layoutTheme = Theme::forAdmin();
     </form>
 </aside>
 <div class="sidebar-backdrop" data-sidebar-close></div>
+<?php require APP_ROOT . '/app/Views/layout/bottom-nav.php'; ?>
 <div class="main">
     <header class="topbar">
         <button class="icon-btn menu-btn" type="button" data-sidebar-toggle aria-controls="sidebar" aria-expanded="false" aria-label="Menu"><?= icon('menu') ?></button>
@@ -54,6 +56,7 @@ $layoutTheme = Theme::forAdmin();
         </div>
     </header>
     <main class="content" id="content" tabindex="-1">
+<div class="offline-banner" data-offline-banner role="status" hidden>No connection to the store system. Nothing can be saved until the connection is back.</div>
 <?php require APP_ROOT . '/app/Views/partials/flash.php'; ?>
 <?php if (!in_array($activeNav, ['backups', 'dashboard'], true) && ($layoutBackup = App\Services\BackupService::health())['level'] === 'danger'): ?>
     <div class="alert alert-error no-print" role="alert"><strong>Backup:</strong> <?= e($layoutBackup['message']) ?>

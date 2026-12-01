@@ -426,6 +426,42 @@ final class ReportService
      *
      * @return list<array{month: string, stock_ins: int, total: int}>
      */
+    /**
+     * The latest money transactions, newest first: cash sales, utang, utang payments and returns
+     * (voided ones too, marked by status). kind: cash, credit, payment or return; amount in
+     * centavos; for a return, refund and credit say where its value went.
+     *
+     * @return list<array{kind: string, id: int, at: string, amount: int, status: string, customer: ?string, refund: int, credit: int, sale_type: ?string}>
+     */
+    public static function recentTransactions(int $limit = 8): array
+    {
+        $rows = Database::rows(
+            "SELECT * FROM (
+                (SELECT s.type AS kind, s.id, s.created_at AS at, s.total_amount AS amount, s.status, c.name AS customer,
+                        0 AS refund, 0 AS credit, NULL AS sale_type
+                   FROM sales s LEFT JOIN customers c ON c.id = s.customer_id ORDER BY s.id DESC LIMIT :l1)
+                UNION ALL
+                (SELECT 'payment', p.id, p.created_at, p.amount, p.status, c.name, 0, 0, NULL
+                   FROM customer_payments p JOIN customers c ON c.id = p.customer_id ORDER BY p.id DESC LIMIT :l2)
+                UNION ALL
+                (SELECT 'return', r.id, r.created_at, r.amount, 'recorded', c.name, r.refund_amount, r.credit_amount, s.type
+                   FROM sale_returns r JOIN sales s ON s.id = r.sale_id LEFT JOIN customers c ON c.id = s.customer_id ORDER BY r.id DESC LIMIT :l3)
+             ) t ORDER BY at DESC, kind, id DESC LIMIT :l4",
+            ['l1' => $limit, 'l2' => $limit, 'l3' => $limit, 'l4' => $limit]
+        );
+        return array_map(static fn (array $r): array => [
+            'kind' => (string) $r['kind'],
+            'id' => (int) $r['id'],
+            'at' => (string) $r['at'],
+            'amount' => Money::fromDecimal((string) $r['amount']),
+            'status' => (string) $r['status'],
+            'customer' => $r['customer'],
+            'refund' => Money::fromDecimal((string) $r['refund']),
+            'credit' => Money::fromDecimal((string) $r['credit']),
+            'sale_type' => $r['sale_type'],
+        ], $rows);
+    }
+
     public static function monthlyPurchases(int $months = 12): array
     {
         $since = (new \DateTimeImmutable('first day of this month'))->modify('-' . ($months - 1) . ' months')->format('Y-m-d');

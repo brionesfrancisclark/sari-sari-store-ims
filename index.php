@@ -7,6 +7,7 @@ use App\Core\Money;
 use App\Core\Period;
 use App\Services\BackupService;
 use App\Services\CustomerService;
+use App\Services\InventoryService;
 use App\Services\ProductService;
 use App\Services\ReportService;
 
@@ -28,9 +29,16 @@ $periodQuery = http_build_query($period->query());
 $counts = ProductService::stockSummary();
 $inventory = ReportService::inventoryNow();
 $cashToday = ReportService::cashTotals($today, $today);
+$weekStart = (new DateTimeImmutable($today))->modify('-' . ((int) date('N') - 1) . ' days')->format('Y-m-d');
+$cashWeek = ReportService::cashTotals($weekStart, $today);
 $cashMonth = ReportService::cashTotals(date('Y-m-01'), $today);
 $cashPeriod = ReportService::cashTotals($from, $to);
 $utangStats = CustomerService::stats();
+$flowPeriod = ReportService::capitalFlow($from, $to);   // stock bought in the period, for the puhunan card
+
+// Recent activity, newest first: money transactions and stock movements, from the records as they are now.
+$recent = ReportService::recentTransactions(8);
+$movements = array_slice(InventoryService::history(['product' => null, 'type' => null, 'from' => null, 'to' => null], 1)['rows'], 0, 8);
 
 // Daily chart: the period's days up to today, at least 7 (days before the period are greyed) and at most 62.
 $chartEnd = $to > $today && $from <= $today ? $today : $to;
@@ -112,7 +120,7 @@ $alertsLink = url('reports/inventory.php');
 
 $pageTitle = 'Dashboard';
 $activeNav = 'dashboard';
-$pageScripts = ['js/charts.js'];
+$pageScripts = ['js/charts.js', 'js/dashboard.js'];
 require APP_ROOT . '/app/Views/layout/header.php';
 ?>
 <?php if ($autoBackup !== null): ?>
@@ -127,6 +135,10 @@ require APP_ROOT . '/app/Views/layout/header.php';
     <h2 class="report-title"><?= e($period->preset === 'custom' ? 'Custom dates' : $periodName) ?> · <?= e($period->label()) ?></h2>
     <?= period_chips($period, $periods) ?>
 </div>
+<p class="refresh-bar no-print" data-refresh data-refresh-seconds="120">
+    <span>Figures as of <strong><time datetime="<?= e(date('c')) ?>"><?= e(date('g:i A')) ?></time></strong> · they refresh by themselves every 2 minutes</span>
+    <a class="btn btn-secondary btn-sm" href="<?= e(url('index.php?' . $periodQuery)) ?>" data-refresh-now><?= icon('history') ?>Refresh</a>
+</p>
 
 <?php if ($counts['active'] + $counts['archived'] === 0): ?>
     <div class="note">
@@ -140,27 +152,34 @@ require APP_ROOT . '/app/Views/layout/header.php';
         <a href="<?= e(url('account/index.php#recovery')) ?>">Create one now</a>.</div>
 <?php endif; ?>
 
-<div class="stat-grid">
-    <div class="stat"><span class="stat-label">Total products</span>
-        <strong class="stat-value"><?= number_format($counts['active']) ?></strong>
-        <span class="stat-hint">Active products<?= $counts['archived'] > 0 ? ' · ' . number_format($counts['archived']) . ' archived' : '' ?></span></div>
-    <div class="stat"><span class="stat-label">Inventory quantity</span>
-        <strong class="stat-value"><?= number_format($inventory['units']) ?></strong>
-        <span class="stat-hint">Units in stock, all products</span></div>
-    <div class="stat"><span class="stat-label">Inventory cost value</span>
-        <strong class="stat-value"><?= e($money($inventory['value'])) ?></strong>
-        <span class="stat-hint">Puhunan on the shelves, at cost</span></div>
-    <div class="stat"><span class="stat-label">Today’s sales</span>
+<div class="stat-grid stat-grid-dash">
+    <div class="stat stat-highlight"><span class="stat-label">Today’s sales</span>
         <strong class="stat-value"><?= e($money($cashToday['received'])) ?></strong>
-        <span class="stat-hint"><?= $cashToday['received'] > 0
+        <span class="stat-hint"><?= $cashToday['received'] !== 0
             ? e($money($cashToday['cash_sales'])) . ' cash sales + ' . e($money($cashToday['payments'])) . ' utang paid'
+                . ($cashToday['refunds'] > 0 ? ' − ' . e($money($cashToday['refunds'])) . ' refunds' : '')
             : 'No money received yet today' ?></span></div>
+    <div class="stat"><span class="stat-label">This week’s sales</span>
+        <strong class="stat-value"><?= e($money($cashWeek['received'])) ?></strong>
+        <span class="stat-hint"><?= e(format_datetime($weekStart, 'M j')) ?> – today · cash received</span></div>
     <div class="stat"><span class="stat-label">Monthly sales</span>
         <strong class="stat-value"><?= e($money($cashMonth['received'])) ?></strong>
         <span class="stat-hint"><?= e($monthRange) ?> · <?= e($money($cashMonth['payments'])) ?> of it utang payments</span></div>
-    <div class="stat stat-highlight"><span class="stat-label">Gross profit · <?= e($periodName) ?></span>
+    <div class="stat stat-highlight"><span class="stat-label">Net profit (kita) · <?= e($periodName) ?></span>
+        <strong class="stat-value<?= $cashPeriod['net'] < 0 ? ' text-danger' : '' ?>"><?= e($money($cashPeriod['net'])) ?></strong>
+        <span class="stat-hint">Gross profit − <?= e($money($cashPeriod['expenses'])) ?> expenses recorded</span></div>
+    <div class="stat"><span class="stat-label">Gross profit · <?= e($periodName) ?></span>
         <strong class="stat-value"><?= e($money($cashPeriod['gross'])) ?></strong>
         <span class="stat-hint"><?= e($money($cashPeriod['received'])) ?> received − <?= e($money($cashPeriod['cogs'])) ?> cost</span></div>
+    <div class="stat<?= $utangStats['receivables'] > 0 ? ' stat-warning' : '' ?>"><span class="stat-label">Utang to collect</span>
+        <strong class="stat-value"><?= e($money($utangStats['receivables'])) ?></strong>
+        <span class="stat-hint">Owed by <?= e(plural($utangStats['owing'], 'customer')) ?> · <a href="<?= e(url('utang/index.php')) ?>">See utang</a></span></div>
+    <div class="stat"><span class="stat-label">Payments collected · <?= e($periodName) ?></span>
+        <strong class="stat-value"><?= e($money($cashPeriod['payments'])) ?></strong>
+        <span class="stat-hint"><?= e(plural($cashPeriod['payment_count'], 'utang payment')) ?> · <a href="<?= e(url('payments/index.php')) ?>">See payments</a></span></div>
+    <div class="stat"><span class="stat-label">Capital (puhunan) on the shelves</span>
+        <strong class="stat-value"><?= e($money($inventory['value'])) ?></strong>
+        <span class="stat-hint">Stock at cost · <?= e($money($flowPeriod['opening'] + $flowPeriod['purchases'])) ?> bought <?= $period->preset === 'today' ? 'today' : 'in the period' ?></span></div>
     <div class="stat<?= $counts['low'] > 0 ? ' stat-warning' : '' ?>">
         <span class="stat-label"><?= $counts['low'] > 0 ? icon('alert', 'icon icon-sm') : '' ?>Low stock</span>
         <strong class="stat-value"><?= number_format($counts['low']) ?></strong>
@@ -169,10 +188,16 @@ require APP_ROOT . '/app/Views/layout/header.php';
         <span class="stat-label"><?= $counts['out'] > 0 ? icon('alert', 'icon icon-sm') : '' ?>Out of stock</span>
         <strong class="stat-value"><?= number_format($counts['out']) ?></strong>
         <span class="stat-hint">None left<?php if ($counts['out'] > 0): ?> · <a href="<?= e($alertsLink) ?>#out">See list</a><?php endif; ?></span></div>
+    <div class="stat"><span class="stat-label">Total products</span>
+        <strong class="stat-value"><?= number_format($counts['active']) ?></strong>
+        <span class="stat-hint">Active products<?= $counts['archived'] > 0 ? ' · ' . number_format($counts['archived']) . ' archived' : '' ?></span></div>
+    <div class="stat"><span class="stat-label">Inventory quantity</span>
+        <strong class="stat-value"><?= number_format($inventory['units']) ?></strong>
+        <span class="stat-hint">Units in stock, all products</span></div>
 </div>
-<p class="stat-note muted">Sales count money actually received: cash sales and utang payments. Goods taken on utang count when they are paid.
-    Gross profit = cash received − the purchase cost of what it paid for. Net profit (after expenses) is in
-    <a href="<?= e(url('reports/sales.php?' . $periodQuery)) ?>">Cash &amp; profit</a>.</p>
+<p class="stat-note muted">Sales count money actually received: cash sales and utang payments, less refunds. Goods taken on utang count only when they are paid.
+    Gross profit = cash received − the purchase cost of what it paid for; net profit (kita) = gross profit − the expenses recorded.
+    Details: <a href="<?= e(url('reports/sales.php?' . $periodQuery)) ?>">Cash &amp; profit</a>.</p>
 
 <div class="utang-strip">
     <span><?= icon('notebook') ?><strong><?= e($money($utangStats['receivables'])) ?></strong> utang to collect
@@ -182,6 +207,40 @@ require APP_ROOT . '/app/Views/layout/header.php';
         <a class="btn btn-secondary btn-sm" href="<?= e(url('payments/new.php')) ?>">Collect payment</a>
         <a class="btn btn-link btn-sm" href="<?= e(url('utang/index.php')) ?>">Utang overview</a>
     </span>
+</div>
+
+<h2 class="section-title">Recent activity <span class="muted section-note">latest first</span></h2>
+<div class="dash-grid">
+    <section class="card card-flush" aria-labelledby="recent-title">
+        <div class="card-pad chart-head">
+            <h3 class="card-title" id="recent-title">Recent transactions</h3>
+            <a href="<?= e(url('sales/index.php')) ?>">Sales history</a>
+        </div>
+        <?php if ($recent === []): ?>
+            <p class="empty-state">No sales, utang or payments yet.</p>
+        <?php else: ?>
+            <ul class="activity-list">
+                <?php foreach ($recent as $t): ?>
+                    <?= activity_transaction($t) ?>
+                <?php endforeach; ?>
+            </ul>
+        <?php endif; ?>
+    </section>
+    <section class="card card-flush" aria-labelledby="moves-title">
+        <div class="card-pad chart-head">
+            <h3 class="card-title" id="moves-title">Recent stock movements</h3>
+            <a href="<?= e(url('inventory/movements.php')) ?>">Stock history</a>
+        </div>
+        <?php if ($movements === []): ?>
+            <p class="empty-state">No stock movements yet.</p>
+        <?php else: ?>
+            <ul class="activity-list">
+                <?php foreach ($movements as $m): ?>
+                    <?= activity_movement($m) ?>
+                <?php endforeach; ?>
+            </ul>
+        <?php endif; ?>
+    </section>
 </div>
 
 <h2 class="section-title">Sales</h2>

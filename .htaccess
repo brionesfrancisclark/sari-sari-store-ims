@@ -5,3 +5,12 @@ Options -Indexes
 <FilesMatch "^\.">
     Require all denied
 </FilesMatch>
+
+# Documents, scripts, dumps, logs and archives are for the store computer, not the browser
+# (README.md, SYSTEM_AUDIT_REPORT.md, *.bat, backups...). Matters once the system is reachable from a phone.
+<FilesMatch "\.(md|txt|bat|cmd|sh|sql|log|zip|ini|json|lock|yml|yaml|dist|example)$">
+    Require all denied
+</FilesMatch>
+
+# A copy made with git has a .git folder (source history): never served.
+RedirectMatch 404 "/\.(git|svn|hg)(/|$)"

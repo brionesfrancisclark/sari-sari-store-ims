@@ -15,8 +15,13 @@ return [
         'timezone' => 'Asia/Manila',
         // Log out after this many minutes without any activity.
         'idle_timeout_minutes' => 60,
-        // true shows error details on screen. Keep false for daily use.
+        // true shows error details on screen. Keep false for daily use, and always when the system
+        // can be reached from outside the store.
         'debug' => false,
+        // Addresses that reach this system only through a secure tunnel on this computer (see
+        // docs/MOBILE_AND_REMOTE_ACCESS.md), e.g. 'store-pc.tail1234.ts.net' or 'tindahan.example.com'.
+        // Requests under these names get secure-only login cookies. Leave empty if not used.
+        'https_hosts' => [],
     ],
 
     'db' => [
