@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Core\Auth;
+use App\Core\ChangedElsewhere;
 use App\Core\Csrf;
 use App\Core\FieldError;
 use App\Core\Money;
@@ -46,6 +47,7 @@ if ($isEdit) {
         'image_mode' => $hasImage ? 'keep' : 'none',
         'image_url' => (string) $product['image_url'],
         'original_cost' => $cost,
+        'edit_version' => ProductService::editVersion($product),
     ];
 } else {
     $values = [
@@ -118,9 +120,14 @@ if (is_post()) {
             default => [null, null],
         };
         $saved = false;
+        $changedElsewhere = null;
         try {
             if ($isEdit) {
-                $original = ['cost_price' => Money::parse($values['original_cost'], Money::COST_DECIMALS) ?? -1];
+                $original = [
+                    'cost_price' => Money::parse($values['original_cost'], Money::COST_DECIMALS) ?? -1,
+                    // A form from before edit versions existed (or a script) sends none: not checked.
+                    'version' => $values['edit_version'] === '' ? null : $values['edit_version'],
+                ];
                 ProductService::update((int) $product['id'], $data, $original);
                 $productId = (int) $product['id'];
             } else {
@@ -129,12 +136,20 @@ if (is_post()) {
             $saved = true;
         } catch (FieldError $e) {
             $v->addError($e->field, $e->getMessage());
+        } catch (ChangedElsewhere $e) {
+            $changedElsewhere = $e->getMessage();
         } catch (DomainException $e) {
             $formError = $e->getMessage();
         } finally {
             if (!$saved && $newUpload !== null) {
                 ProductImages::delete($newUpload);
             }
+        }
+
+        // Saved from a form opened before another change: start again from the current details.
+        if ($changedElsewhere !== null) {
+            flash('error', $changedElsewhere);
+            redirect('products/form.php?id=' . (int) $product['id']);
         }
 
         if ($saved) {
@@ -180,6 +195,7 @@ require APP_ROOT . '/app/Views/layout/header.php';
     <?= Csrf::field() ?>
     <?php if ($isEdit): ?>
         <input type="hidden" name="original_cost" value="<?= e($values['original_cost']) ?>">
+        <input type="hidden" name="edit_version" value="<?= e($values['edit_version']) ?>">
     <?php endif; ?>
 
     <div class="form-grid">

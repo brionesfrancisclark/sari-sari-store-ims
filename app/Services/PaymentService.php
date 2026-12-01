@@ -132,6 +132,7 @@ final class PaymentService
      */
     public static function void(int $id, string $reason): void
     {
+        // Read committed: a return saved a moment earlier on another device is seen by the check below.
         Database::transaction(static function () use ($id, $reason): void {
             $payment = Database::row('SELECT customer_id FROM customer_payments WHERE id = :id', ['id' => $id]);
             if ($payment === null) {
@@ -159,7 +160,7 @@ final class PaymentService
                 "UPDATE customer_payments SET status = 'voided', voided_at = NOW(), void_reason = :reason WHERE id = :id",
                 ['reason' => $reason, 'id' => $id]
             );
-        });
+        }, readCommitted: true);
     }
 
     /**

@@ -75,13 +75,21 @@ final class Database
     /**
      * Run $work as one transaction: everything is saved, or on any error nothing is.
      *
+     * $readCommitted: every plain read inside sees what other saves have committed up to that
+     * moment, instead of a snapshot taken at the transaction's first read. Needed when the work
+     * locks a record (FOR UPDATE) and then reads other records that a save on another device may
+     * have just committed while it waited for the lock.
+     *
      * @template T
      * @param callable(): T $work
      * @return T
      */
-    public static function transaction(callable $work): mixed
+    public static function transaction(callable $work, bool $readCommitted = false): mixed
     {
         $pdo = self::pdo();
+        if ($readCommitted) {
+            $pdo->exec('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');   // applies to the next transaction only
+        }
         $pdo->beginTransaction();
         try {
             $result = $work();

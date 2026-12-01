@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services;
 
+use App\Core\ChangedElsewhere;
 use App\Core\Database;
 use App\Core\FieldError;
 use App\Core\Money;
@@ -147,8 +148,14 @@ final class ProductService
     {
         try {
             Database::transaction(static function () use ($id, $data, $original): void {
-                if (Database::row('SELECT id FROM products WHERE id = :id FOR UPDATE', ['id' => $id]) === null) {
+                $current = Database::row('SELECT * FROM products WHERE id = :id FOR UPDATE', ['id' => $id]);
+                if ($current === null) {
                     throw new DomainException('That product no longer exists.');
+                }
+                // $original['version'] is editVersion() of the product when the form was opened.
+                if (isset($original['version']) && !hash_equals(self::editVersion($current), $original['version'])) {
+                    throw new ChangedElsewhere('This product was changed on another device (or in another tab) after you opened '
+                        . 'this form, so your changes were not saved. The form now shows the current details: make your changes again.');
                 }
                 Database::run(
                     'UPDATE products
@@ -166,6 +173,22 @@ final class ProductService
         } catch (PDOException $e) {
             throw self::friendly($e);
         }
+    }
+
+    /**
+     * A fingerprint of the details the edit form changes (not the purchase price: restocks change it,
+     * and the form keeps a price it did not change, see update()). The form sends back the fingerprint
+     * it was opened with, so a save from an old form cannot undo a change made since.
+     *
+     * @param array<string, mixed> $product a products row
+     */
+    public static function editVersion(array $product): string
+    {
+        $fields = [];
+        foreach (['category_id', 'name', 'brand', 'variant', 'barcode', 'image_path', 'image_url', 'unit', 'selling_price', 'reorder_level'] as $key) {
+            $fields[] = (string) ($product[$key] ?? '');
+        }
+        return hash('sha256', json_encode($fields, JSON_THROW_ON_ERROR));
     }
 
     /** Archived products are hidden from the product list and stock alerts; their history is kept. */

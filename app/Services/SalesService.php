@@ -72,6 +72,8 @@ final class SalesService
         $isUtang = $customer !== null;
 
         try {
+            // Read committed: the customer's balance is read after their record is locked, so an utang
+            // saved a moment earlier on another device (the computer or a phone) is always included.
             return Database::transaction(static function () use ($lines, $customer, $isUtang, $amountPaid, $notes, $formToken): int {
                 // The same form sent again (double-click, refresh): it was saved, so do not check or save it again.
                 $saved = Database::value('SELECT id FROM sales WHERE form_token = :token', ['token' => $formToken]);
@@ -163,7 +165,7 @@ final class SalesService
                     'id' => $saleId,
                 ]);
                 return $saleId;
-            });
+            }, readCommitted: true);
         } catch (PDOException $e) {
             if (Database::duplicateKey($e) === 'uq_sales_form_token') {
                 throw new AlreadySaved((int) Database::value('SELECT id FROM sales WHERE form_token = :token', ['token' => $formToken]));
@@ -180,6 +182,8 @@ final class SalesService
      */
     public static function void(int $id, string $reason): void
     {
+        // Read committed: the payments and returns counted below are read after the sale (and its
+        // customer) are locked, so one saved a moment earlier on another device is always seen.
         Database::transaction(static function () use ($id, $reason): void {
             $customerId = Database::value('SELECT customer_id FROM sales WHERE id = :id', ['id' => $id]);
             if ($customerId !== null) {
@@ -224,7 +228,7 @@ final class SalesService
                 "UPDATE sales SET status = 'voided', voided_at = NOW(), void_reason = :reason WHERE id = :id",
                 ['reason' => $reason, 'id' => $id]
             );
-        });
+        }, readCommitted: true);
     }
 
     /** A sale or utang, with the customer's name for an utang, or null. */

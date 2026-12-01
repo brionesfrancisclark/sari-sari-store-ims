@@ -324,6 +324,8 @@ final class InventoryService
         $whereSql = implode(' AND ', $where);
 
         $total = (int) Database::value("SELECT COUNT(*) FROM stock_movements m WHERE {$whereSql}", $params);
+        // The page of movements is picked first (newest first, by id), then only those rows are joined
+        // to what they came from: joining first made MariaDB sort the whole ledger for every page.
         $rows = Database::rows(
             "SELECT m.*, p.name AS product_name, p.unit,
                     r.id AS restock_id, r.supplier, r.reference_no, r.purchased_on, si.sale_id,
@@ -332,7 +334,8 @@ final class InventoryService
                     cv.id AS conversion_id, cv.status AS conversion_status,
                     IF(cv.source_product_id = m.product_id, tp.name, sp.name) AS conversion_other,
                     IF(cv.source_product_id = m.product_id, cv.target_qty, cv.source_qty) AS conversion_other_qty
-               FROM stock_movements m
+               FROM (SELECT m.id FROM stock_movements m WHERE {$whereSql} ORDER BY m.id DESC LIMIT :limit OFFSET :offset) page
+               JOIN stock_movements m ON m.id = page.id
                JOIN products p ON p.id = m.product_id
                LEFT JOIN restock_items ri ON ri.id = m.restock_item_id
                LEFT JOIN restocks r ON r.id = ri.restock_id
@@ -345,9 +348,7 @@ final class InventoryService
                LEFT JOIN conversions cv ON cv.id = m.conversion_id
                LEFT JOIN products sp ON sp.id = cv.source_product_id
                LEFT JOIN products tp ON tp.id = cv.target_product_id
-              WHERE {$whereSql}
-              ORDER BY m.id DESC
-              LIMIT :limit OFFSET :offset",
+              ORDER BY m.id DESC",
             $params + ['limit' => self::HISTORY_PER_PAGE, 'offset' => ($page - 1) * self::HISTORY_PER_PAGE]
         );
         return ['rows' => $rows, 'total' => $total];

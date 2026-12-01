@@ -14,3 +14,12 @@ Options -Indexes
 
 # A copy made with git has a .git folder (source history): never served.
 RedirectMatch 404 "/\.(git|svn|hg)(/|$)"
+
+# Smaller pages on a phone's mobile data: compress pages, styles and scripts (about 5 to 25 times smaller).
+# Works when Apache's mod_deflate is on (in XAMPP: remove the # before "LoadModule deflate_module" in
+# httpd.conf, see docs/MOBILE_AND_REMOTE_ACCESS.md); without it, pages are sent as before.
+<IfModule mod_deflate.c>
+    <IfModule mod_filter.c>
+        AddOutputFilterByType DEFLATE text/html text/css text/javascript application/javascript application/manifest+json image/svg+xml
+    </IfModule>
+</IfModule>

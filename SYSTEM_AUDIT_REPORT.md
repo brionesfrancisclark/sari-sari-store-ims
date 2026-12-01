@@ -5,6 +5,10 @@
 **Scope:** every PHP page and service, JavaScript, CSS, SQL schema and migrations, configuration, command-line tools.
 **Rule followed:** inspection and testing only. **No source code was changed.** Fixes wait for your approval.
 
+> **Update (December 1, 2026):** BUG-01, BUG-02 and BUG-03 have since been fixed and re-tested
+> (30 of 30 two-device tries correct for each); see `MOBILE_QA_REPORT.md`. The rest of this report
+> is unchanged and describes the audited version.
+
 ---
 
 ## How the testing was done

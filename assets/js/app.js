@@ -457,23 +457,32 @@
 
     // ---------- On-screen keyboard (phones) ----------
     // The keyboard is open when a text field has focus and the visible area has become clearly
-    // smaller than the tallest it has been. Then the bottom navigation steps aside (CSS: .keyboard-open).
+    // shorter than the tallest it has been at this width (turning the phone changes the width; the
+    // keyboard never does). Then the bottom bars step aside (CSS: .keyboard-open), and the field
+    // being typed in is scrolled into view, so the keyboard never covers it.
 
     if (window.visualViewport) {
         const viewport = window.visualViewport;
-        let tallest = viewport.height;
+        const tallest = {};   // width (px) => tallest visible height seen at that width
         const isTyping = () => {
             const field = document.activeElement;
             return field !== null && field.matches('input:not([type="checkbox"]):not([type="radio"]):not([type="button"]):not([type="submit"]), select, textarea');
         };
         const checkKeyboard = () => {
-            tallest = Math.max(tallest, viewport.height);
-            body.classList.toggle('keyboard-open', isTyping() && viewport.height < tallest * 0.8);
+            const width = Math.round(viewport.width);
+            tallest[width] = Math.max(tallest[width] || 0, viewport.height);
+            const open = isTyping() && viewport.height < tallest[width] * 0.8;
+            const wasOpen = body.classList.contains('keyboard-open');
+            body.classList.toggle('keyboard-open', open);
+            if (open && !wasOpen) {
+                // Let the layout settle (bars hidden), then bring the field to the middle of what is visible.
+                window.requestAnimationFrame(() => document.activeElement.scrollIntoView({ block: 'center' }));
+            }
         };
+        checkKeyboard();
         viewport.addEventListener('resize', checkKeyboard);
         document.addEventListener('focusin', checkKeyboard);
         document.addEventListener('focusout', () => window.setTimeout(checkKeyboard, 50));
-        window.addEventListener('orientationchange', () => { tallest = 0; window.setTimeout(checkKeyboard, 300); });
     }
 
     // ---------- Installable app (service worker) ----------

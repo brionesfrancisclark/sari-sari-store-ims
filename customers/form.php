@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Core\Auth;
+use App\Core\ChangedElsewhere;
 use App\Core\Csrf;
 use App\Core\FieldError;
 use App\Core\Validator;
@@ -23,10 +24,12 @@ $values = [
     'phone' => $customer['phone'] ?? '',
     'address' => $customer['address'] ?? '',
 ];
+$editVersion = $isEdit ? CustomerService::editVersion($customer) : '';
 $errors = [];
 
 if (is_post()) {
     Csrf::check();
+    $editVersion = post_value('edit_version');   // none sent (a form from before edit versions): not checked
     $v = new Validator($_POST);
     $values['name'] = $v->string('name', 'Name', max: CustomerService::NAME_MAX);
     $values['phone'] = $v->string('phone', 'Contact number', required: false, max: 30,
@@ -35,7 +38,7 @@ if (is_post()) {
     if (!$v->fails()) {
         try {
             if ($isEdit) {
-                CustomerService::update($id, $values);
+                CustomerService::update($id, $values, $editVersion === '' ? null : $editVersion);
                 flash('success', 'Customer details saved.');
             } else {
                 $id = CustomerService::create($values);
@@ -44,6 +47,10 @@ if (is_post()) {
             redirect(post_value('after_save') === 'utang' ? 'utang/new.php?customer=' . $id : 'customers/view.php?id=' . $id);
         } catch (FieldError $e) {
             $v->addError($e->field, $e->getMessage());
+        } catch (ChangedElsewhere $e) {
+            // Saved from a form opened before another change: start again from the current details.
+            flash('error', $e->getMessage());
+            redirect('customers/form.php?id=' . $id);
         }
     }
     $errors = $v->errors();
@@ -58,6 +65,9 @@ require APP_ROOT . '/app/Views/layout/header.php';
 
 <form method="post" class="card form-narrow">
     <?= Csrf::field() ?>
+    <?php if ($isEdit): ?>
+        <input type="hidden" name="edit_version" value="<?= e($editVersion) ?>">
+    <?php endif; ?>
     <div class="field">
         <label for="name">Full name</label>
         <input class="input" id="name" name="name" value="<?= e($values['name']) ?>" required maxlength="<?= CustomerService::NAME_MAX ?>"

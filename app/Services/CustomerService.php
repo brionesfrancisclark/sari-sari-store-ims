@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services;
 
+use App\Core\ChangedElsewhere;
 use App\Core\Database;
 use App\Core\FieldError;
 use App\Core\Money;
@@ -145,17 +146,44 @@ final class CustomerService
         return (int) Database::pdo()->lastInsertId();
     }
 
-    /** @param array{name: string, phone: string, address: string} $data */
-    public static function update(int $id, array $data): void
+    /**
+     * @param array{name: string, phone: string, address: string} $data
+     * @param ?string $version editVersion() of the customer when the edit form was opened; when it no
+     *                         longer matches, the details were changed since and nothing is saved
+     */
+    public static function update(int $id, array $data, ?string $version = null): void
     {
         try {
-            Database::run(
-                'UPDATE customers SET name = :name, phone = :phone, address = :address, updated_at = NOW() WHERE id = :id',
-                self::params($data) + ['id' => $id]
-            );
+            Database::transaction(static function () use ($id, $data, $version): void {
+                $current = Database::row('SELECT name, phone, address FROM customers WHERE id = :id FOR UPDATE', ['id' => $id]);
+                if ($current === null) {
+                    throw new DomainException('That customer no longer exists.');
+                }
+                if ($version !== null && !hash_equals(self::editVersion($current), $version)) {
+                    throw new ChangedElsewhere('These details were changed on another device (or in another tab) after you opened '
+                        . 'this form, so your changes were not saved. The form now shows the current details: make your changes again.');
+                }
+                Database::run(
+                    'UPDATE customers SET name = :name, phone = :phone, address = :address, updated_at = NOW() WHERE id = :id',
+                    self::params($data) + ['id' => $id]
+                );
+            });
         } catch (PDOException $e) {
             throw self::friendly($e);
         }
+    }
+
+    /**
+     * A fingerprint of the details the edit form changes (see update()).
+     *
+     * @param array<string, mixed> $customer a customers row
+     */
+    public static function editVersion(array $customer): string
+    {
+        return hash('sha256', json_encode(
+            [(string) $customer['name'], (string) ($customer['phone'] ?? ''), (string) ($customer['address'] ?? '')],
+            JSON_THROW_ON_ERROR
+        ));
     }
 
     /** Why a customer cannot be deleted (any utang or payment, even voided), or null. */

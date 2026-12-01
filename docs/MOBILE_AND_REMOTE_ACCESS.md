@@ -152,6 +152,18 @@ sent then, so nothing is half-saved.
 - **Barcode scanning**: a Bluetooth barcode scanner paired with the phone works on the sale
   screen like on the computer. (The phone's camera is not used as a scanner.)
 
+## Faster pages on mobile data (XAMPP, once)
+
+The system tells Apache to compress pages (a sale screen with many products shrinks about 20 times),
+but XAMPP has Apache's compression module switched off at first. To switch it on:
+
+1. Stop Apache in the XAMPP Control Panel, then click **Config > Apache (httpd.conf)**.
+2. Find the line `#LoadModule deflate_module modules/mod_deflate.so` and remove the `#` at its start.
+   Check that `LoadModule filter_module` and `LoadModule headers_module` have no `#` either.
+3. Save the file and start Apache again.
+
+Without this step everything still works; pages are only bigger on mobile data.
+
 ## Security checklist
 
 - [ ] Use a strong password (Account), and keep the recovery code somewhere safe.
@@ -169,9 +181,12 @@ sent then, so nothing is half-saved.
 ## Known limits
 
 - The store computer must be on with Apache and MySQL running; the phone reaches it, not a copy.
-- If the computer and a phone act on **the same record at the same moment** (for example, voiding
-  a sale on one while recording a return of it on the other), see BUG-01 to BUG-03 in
-  `SYSTEM_AUDIT_REPORT.md`: those concurrency fixes are still waiting for approval. Normal use,
-  one person per record, is not affected.
+- The computer and a phone may act on **the same record at the same moment** (for example, voiding
+  a sale on one while recording a return of it on the other, or two utang for one customer): the
+  second one waits for the first and then sees it, so the records stay right (BUG-01 to BUG-03 in
+  `SYSTEM_AUDIT_REPORT.md` are fixed, see `MOBILE_QA_REPORT.md`).
+- If a product or customer **edit form** was opened on one device and the same details were changed
+  on another device before it was saved, the save is refused with a message and the form shows the
+  current details: make the change again. Nothing is overwritten without you seeing it.
 - iPhone shows a plain screen in the store colour while the app starts (no custom splash image).
 - One login (the owner). There are no staff accounts or roles in this system.

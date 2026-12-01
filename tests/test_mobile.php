@@ -5,6 +5,9 @@ declare(strict_types=1);
 // Phones and remote access (Phase 11): HTTPS detection behind a secure tunnel, and the dashboard's
 // recent-activity data.
 
+use App\Core\Money;
+use App\Services\CustomerService;
+use App\Services\ProductService;
 use App\Services\ReportService;
 use App\Services\ReturnService;
 
@@ -63,4 +66,35 @@ t_test('Recent transactions: newest first, every kind, amounts and voids as reco
     rsort($sorted);
     t_eq($sorted, $times, 'newest first');
     t_eq(3, count(ReportService::recentTransactions(3)), 'limit');
+});
+
+t_test('Edit forms opened before a change on another device do not undo it', function (): void {
+    $id = t_product('Edit Conflict Item', '10.00', '7.00', 20);
+    $c = t_customer('Edit Conflict Customer');
+    $data = static fn (string $price): array => [
+        'category_id' => (int) ProductService::find($id)['category_id'], 'name' => 'Edit Conflict Item', 'brand' => '', 'variant' => '',
+        'barcode' => '', 'image_path' => null, 'image_url' => null, 'unit' => 'piece',
+        'cost_price' => Money::fromDecimal(ProductService::find($id)['cost_price'], Money::COST_DECIMALS),
+        'selling_price' => p($price), 'stock' => 0, 'reorder_level' => 5,
+    ];
+    $phoneForm = ProductService::editVersion(ProductService::find($id));   // the phone opens the edit form
+    $computerForm = ProductService::editVersion(ProductService::find($id));
+    ProductService::update($id, $data('12.00'), ['cost_price' => $data('12.00')['cost_price'], 'version' => $computerForm]);
+    t_throws(fn () => ProductService::update($id, $data('10.00'), ['cost_price' => $data('10.00')['cost_price'], 'version' => $phoneForm]),
+        'changed on another device', App\Core\ChangedElsewhere::class);
+    t_eq('12.00', ProductService::find($id)['selling_price'], 'the computer’s new price is kept');
+
+    // Selling and restocking change stock and cost, not the details the form edits: no conflict.
+    $form = ProductService::editVersion(ProductService::find($id));
+    t_cash_sale([$id => 2]);
+    App\Services\RestockService::create(['purchased_on' => date('Y-m-d'), 'supplier' => 'QA', 'reference_no' => '', 'remarks' => '', 'form_token' => t_token()],
+        [['product_id' => $id, 'quantity' => 5, 'line_total' => p('40.00')]]);
+    ProductService::update($id, $data('13.00'), ['cost_price' => $data('13.00')['cost_price'], 'version' => $form]);
+    t_eq('13.00', ProductService::find($id)['selling_price'], 'saved after a sale and a restock');
+
+    $phone = CustomerService::editVersion(CustomerService::find($c));
+    CustomerService::update($c, ['name' => 'Edit Conflict Customer', 'phone' => '09170000001', 'address' => ''], CustomerService::editVersion(CustomerService::find($c)));
+    t_throws(fn () => CustomerService::update($c, ['name' => 'Edit Conflict Customer', 'phone' => '', 'address' => 'Purok 2'], $phone),
+        'changed on another device', App\Core\ChangedElsewhere::class);
+    t_eq('09170000001', CustomerService::find($c)['phone'], 'the computer’s new number is kept');
 });
