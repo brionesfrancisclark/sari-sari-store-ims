@@ -221,14 +221,17 @@ function customer_number(int $id): string
  * a secure tunnel running on this same computer (Tailscale Serve, Cloudflare Tunnel): the tunnel
  * ends HTTPS and passes the request on from 127.0.0.1, saying so in X-Forwarded-Proto, or arriving
  * under a name listed in app.https_hosts. Only requests from this computer itself are believed:
- * a phone on the Wi-Fi cannot pretend.
+ * a phone on the Wi-Fi cannot pretend. On the cloud website (app.behind_https_proxy) every request
+ * comes through the web host's HTTPS front end, whose X-Forwarded-Proto is believed.
  */
 function is_https(): bool
 {
     if (!empty($_SERVER['HTTPS']) && strtolower((string) $_SERVER['HTTPS']) !== 'off') {
         return true;
     }
-    if (!in_array($_SERVER['REMOTE_ADDR'] ?? '', ['127.0.0.1', '::1'], true)) {
+    // The cloud website (app.behind_https_proxy): every request comes through the web host's HTTPS front end.
+    $trustProxy = (bool) config('app.behind_https_proxy', false);
+    if (!$trustProxy && !in_array($_SERVER['REMOTE_ADDR'] ?? '', ['127.0.0.1', '::1'], true)) {
         return false;
     }
     $proto = strtolower(trim(explode(',', (string) ($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? ''))[0]));

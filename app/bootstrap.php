@@ -23,7 +23,8 @@ date_default_timezone_set((string) config('app.timezone', 'Asia/Manila'));
 // browser unless debug is switched on in app/config.php.
 error_reporting(E_ALL);
 ini_set('log_errors', '1');
-ini_set('error_log', APP_ROOT . '/storage/logs/php-errors.log');
+// The cloud website (app.log_to_stderr) sends them to the web host's log viewer instead.
+ini_set('error_log', config('app.log_to_stderr', false) ? 'php://stderr' : APP_ROOT . '/storage/logs/php-errors.log');
 ini_set('display_errors', PHP_SAPI === 'cli' || config('app.debug') ? '1' : '0');
 
 spl_autoload_register(static function (string $class): void {
@@ -59,21 +60,36 @@ set_exception_handler(static function (Throwable $e): void {
     // Unknown table or column: the code is newer than the database.
     if ($e instanceof PDOException && in_array($e->getCode(), ['42S02', '42S22'], true)) {
         render_error_page(503, 'Database needs an update', 'This version of the system needs a database update. '
-            . 'Your data will be kept. In the project folder, run: C:\xampp\php\php.exe tools\install-db.php');
+            . 'Your data will be kept. ' . (config('app.behind_https_proxy', false)
+                ? 'Restart the website in the web host\'s dashboard: it updates the database when it starts.'
+                : 'In the project folder, run: C:\xampp\php\php.exe tools\install-db.php'));
     }
     $details = config('app.debug') ? ' Details: ' . $e->getMessage() : '';
     render_error_page(
         500,
         'Something went wrong',
-        'Please go back and try again. If it keeps happening, the details are in storage/logs/php-errors.log.' . $details
+        'Please go back and try again. If it keeps happening, the details are in '
+            . (config('app.log_to_stderr', false) ? "the web host's log." : 'storage/logs/php-errors.log.') . $details
     );
 });
 
 if (PHP_SAPI !== 'cli') {
     ob_start();
 
-    // The app keeps its own sessions: XAMPP's shared session folder is cleaned up after 24 minutes.
-    session_save_path(APP_ROOT . '/storage/sessions');
+    // The cloud website: plain http:// goes to https:// (the web host's front end says which was used).
+    if (config('app.behind_https_proxy', false) && !is_https() && in_array($_SERVER['REQUEST_METHOD'] ?? 'GET', ['GET', 'HEAD'], true)) {
+        header('Location: https://' . preg_replace('/[^A-Za-z0-9.:-]/', '', (string) ($_SERVER['HTTP_HOST'] ?? ''))
+            . (string) ($_SERVER['REQUEST_URI'] ?? '/'), true, 301);
+        exit;
+    }
+
+    if (config('storage.sessions', 'files') === 'database') {
+        // The cloud website keeps no files between restarts: logins are kept in the database.
+        App\Core\DatabaseSessionHandler::register();
+    } else {
+        // The app keeps its own sessions: XAMPP's shared session folder is cleaned up after 24 minutes.
+        session_save_path(APP_ROOT . '/storage/sessions');
+    }
     session_name('SARISARI_SESSION');
     ini_set('session.use_strict_mode', '1');
     ini_set('session.gc_maxlifetime', (string) ((int) config('app.idle_timeout_minutes', 60) * 60 + 600));

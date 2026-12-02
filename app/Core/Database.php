@@ -121,17 +121,36 @@ final class Database
         return null;
     }
 
-    private static function connect(): PDO
+    /**
+     * Uses $pdo as the shared connection (null: back to the one from app/config.php). For
+     * tools/cloud-migrate.php, which runs the record checks on the cloud database.
+     */
+    public static function setConnection(?PDO $pdo): void
     {
-        $db = config('db');
+        self::$pdo = $pdo;
+    }
+
+    /**
+     * Opens a new connection with the same safe settings. $db: host, port, name, user, password and
+     * optionally ssl_ca (encrypted connection, server certificate checked: the cloud database).
+     * Defaults to the database in app/config.php.
+     */
+    public static function connect(?array $db = null): PDO
+    {
+        $db ??= config('db');
         $dsn = sprintf('mysql:host=%s;port=%d;dbname=%s;charset=utf8mb4', $db['host'], $db['port'], $db['name']);
+        $options = [
+            PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+            PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+            PDO::ATTR_EMULATE_PREPARES => false,
+            PDO::ATTR_STRINGIFY_FETCHES => false,
+        ];
+        if ((string) ($db['ssl_ca'] ?? '') !== '') {
+            $options[PDO::MYSQL_ATTR_SSL_CA] = (string) $db['ssl_ca'];
+            $options[PDO::MYSQL_ATTR_SSL_VERIFY_SERVER_CERT] = true;
+        }
         try {
-            $pdo = new PDO($dsn, $db['user'], $db['password'], [
-                PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
-                PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
-                PDO::ATTR_EMULATE_PREPARES => false,
-                PDO::ATTR_STRINGIFY_FETCHES => false,
-            ]);
+            $pdo = new PDO($dsn, $db['user'], $db['password'], $options);
         } catch (PDOException $e) {
             throw DatabaseUnavailable::from($e);
         }

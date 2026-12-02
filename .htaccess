@@ -12,6 +12,11 @@ Options -Indexes
     Require all denied
 </FilesMatch>
 
+# The cloud website's build files (Dockerfile, render.yaml): not secret, but not for the browser either.
+<FilesMatch "^(Dockerfile|Procfile)$">
+    Require all denied
+</FilesMatch>
+
 # A copy made with git has a .git folder (source history): never served.
 RedirectMatch 404 "/\.(git|svn|hg)(/|$)"
 

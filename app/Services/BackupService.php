@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services;
 
 use App\Core\Database;
+use PDO;
 use Phar;
 use PharData;
 use RuntimeException;
@@ -92,12 +93,16 @@ final class BackupService
         $sqlFile = $folder . '/.backup-' . bin2hex(random_bytes(6)) . '.sql';
 
         try {
-            self::run([self::mysqlTool('mysqldump'), '--host=' . $db['host'], '--port=' . $db['port'], '--user=' . $db['user'],
-                '--single-transaction', '--skip-triggers', '--default-character-set=utf8mb4', '--result-file=' . $sqlFile, $db['name']],
-                (string) $db['password']);
-            // mysqldump ends a complete dump with this line; without it the dump was cut short.
+            if (self::usePhpEngine()) {
+                self::dumpWithPhp($sqlFile);
+            } else {
+                self::run([self::mysqlTool('mysqldump'), '--host=' . $db['host'], '--port=' . $db['port'], '--user=' . $db['user'],
+                    '--single-transaction', '--skip-triggers', '--default-character-set=utf8mb4', '--result-file=' . $sqlFile, $db['name']],
+                    (string) $db['password']);
+            }
+            // A complete dump ends with this line; without it the dump was cut short.
             if (!str_contains(self::tail($sqlFile), '-- Dump completed')) {
-                throw new RuntimeException('The database dump is incomplete (mysqldump stopped early).');
+                throw new RuntimeException('The database dump is incomplete (it stopped early).');
             }
             $checksum = hash_file('sha256', $sqlFile);
 
@@ -110,7 +115,11 @@ final class BackupService
             foreach ($photos as $photo) {
                 $zip->addFile($photo, 'photos/' . basename($photo));
             }
-            $zip->addFromString('backup-info.txt', self::info(count($photos)) . "Checksum:  sha256 {$checksum}\n");
+            $photoCount = count($photos);
+            if (ProductImages::inDatabase()) {
+                $photoCount = (int) Database::value('SELECT COUNT(*) FROM product_images');   // inside database.sql
+            }
+            $zip->addFromString('backup-info.txt', self::info($photoCount) . "Checksum:  sha256 {$checksum}\n");
             unset($zip);   // writes the file
         } finally {
             if (is_file($sqlFile)) {
@@ -302,7 +311,7 @@ final class BackupService
      */
     public static function status(): array
     {
-        if (is_file(self::folder() . '/' . self::STATUS_FILE)) {
+        if (config('backup.status_in_database', false) || is_file(self::folder() . '/' . self::STATUS_FILE)) {
             return self::readStatus();
         }
         $newest = self::list()[0] ?? null;
@@ -430,6 +439,11 @@ final class BackupService
 
     private static function readStatus(): array
     {
+        if (config('backup.status_in_database', false)) {
+            $value = Database::value("SELECT value FROM app_settings WHERE name = 'backup_status'");
+            $data = is_string($value) ? json_decode($value, true) : null;
+            return is_array($data) ? $data : [];
+        }
         $file = self::folder() . '/' . self::STATUS_FILE;
         $data = is_file($file) ? json_decode((string) file_get_contents($file), true) : null;
         return is_array($data) ? $data : [];
@@ -437,10 +451,98 @@ final class BackupService
 
     private static function writeStatus(array $status): void
     {
+        if (config('backup.status_in_database', false)) {
+            // The cloud website: its folders are emptied on every restart, so the outcome is kept in the database.
+            Database::run("INSERT INTO app_settings (name, value) VALUES ('backup_status', :v) ON DUPLICATE KEY UPDATE value = VALUES(value)",
+                ['v' => json_encode($status, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)]);
+            return;
+        }
         $file = self::folder() . '/' . self::STATUS_FILE;
         $temp = $file . '.' . bin2hex(random_bytes(4)) . '.tmp';
         file_put_contents($temp, json_encode($status, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
         rename($temp, $file);   // replaced in one step, so it is never half written
+    }
+
+    /** Whether backups are made by PHP itself (backup.engine 'php': the cloud website has no mysqldump). */
+    public static function usePhpEngine(): bool
+    {
+        return config('backup.engine', 'mysqldump') === 'php';
+    }
+
+    /**
+     * Writes every table of the store database to $file as SQL, like mysqldump: for each table a DROP
+     * TABLE / CREATE TABLE, then its records (one per line, binary data in hex), ending with the
+     * "-- Dump completed" line. All tables are read from one consistent snapshot, on a connection of
+     * its own, so a sale saved while the backup runs is either wholly in it or not at all.
+     * The file loads with tools/restore.php on the store computer, and with tools/cloud-migrate.php.
+     */
+    public static function dumpWithPhp(string $file, ?PDO $pdo = null): void
+    {
+        $pdo ??= Database::connect();
+        $out = fopen($file, 'wb');
+        if ($out === false) {
+            throw new RuntimeException('Cannot write the backup file.');
+        }
+        try {
+            $pdo->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+            $pdo->exec('START TRANSACTION WITH CONSISTENT SNAPSHOT');
+            $database = (string) $pdo->query('SELECT DATABASE()')->fetchColumn();
+            fwrite($out, "-- Sari-Sari Store database backup (made by the system itself)\n-- Database: {$database}\n\n"
+                . "SET NAMES utf8mb4;\nSET FOREIGN_KEY_CHECKS = 0;\nSET UNIQUE_CHECKS = 0;\n\n");
+            $tables = $pdo->query("SELECT table_name FROM information_schema.tables WHERE table_schema = DATABASE() AND table_type = 'BASE TABLE' ORDER BY table_name")
+                ->fetchAll(PDO::FETCH_COLUMN);
+            foreach ($tables as $table) {
+                if (preg_match('/^[A-Za-z0-9_]+$/', (string) $table) !== 1) {
+                    continue;
+                }
+                $create = (string) $pdo->query("SHOW CREATE TABLE `{$table}`")->fetch(PDO::FETCH_NUM)[1];
+                fwrite($out, "DROP TABLE IF EXISTS `{$table}`;\n{$create};\n\n");
+                if ($table === 'sessions') {
+                    continue;   // logins are not data: a restored backup starts with everyone logged out
+                }
+                $columns = $pdo->prepare('SELECT column_name, data_type FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = ? ORDER BY ordinal_position');
+                $columns->execute([$table]);
+                $binary = [];
+                $names = [];
+                foreach ($columns->fetchAll(PDO::FETCH_NUM) as [$column, $type]) {
+                    $names[] = "`{$column}`";
+                    $binary[] = in_array(strtolower((string) $type), ['blob', 'tinyblob', 'mediumblob', 'longblob', 'binary', 'varbinary'], true);
+                }
+                $rows = $pdo->query("SELECT * FROM `{$table}`", PDO::FETCH_NUM);
+                $first = true;
+                $count = 0;
+                foreach ($rows as $row) {
+                    $values = [];
+                    foreach ($row as $i => $value) {
+                        $values[] = match (true) {
+                            $value === null => 'NULL',
+                            $binary[$i] => $value === '' ? "''" : '0x' . bin2hex((string) $value),
+                            is_int($value) || is_float($value) => (string) $value,
+                            default => $pdo->quote((string) $value),
+                        };
+                    }
+                    // A new INSERT every 200 records keeps each statement small.
+                    if ($count % 200 === 0) {
+                        fwrite($out, ($first ? '' : ";\n") . "INSERT INTO `{$table}` (" . implode(', ', $names) . ") VALUES\n");
+                        $first = false;
+                    } else {
+                        fwrite($out, ",\n");
+                    }
+                    fwrite($out, '(' . implode(', ', $values) . ')');
+                    $count++;
+                }
+                if (!$first) {
+                    fwrite($out, ";\n\n");
+                }
+            }
+            $pdo->commit();
+            fwrite($out, "SET FOREIGN_KEY_CHECKS = 1;\nSET UNIQUE_CHECKS = 1;\n\n-- Dump completed on " . date('Y-m-d H:i:s') . "\n");
+        } finally {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            fclose($out);
+        }
     }
 
     /** The last few hundred bytes of a file. */

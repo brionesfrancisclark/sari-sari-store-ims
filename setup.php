@@ -14,6 +14,13 @@ if (Auth::adminExists()) {
     redirect('login.php');
 }
 
+// The cloud website is public: until the store's data (with its admin account) is brought over,
+// nobody may create an admin account here, unless SARISARI_ALLOW_SETUP=1 was set for a new store.
+if (config('app.behind_https_proxy', false) && !config('app.allow_web_setup', false)) {
+    render_error_page(403, 'Not set up yet', 'This website has no store data yet. The owner moves the data and the admin '
+        . 'account from the store computer with tools\\cloud-migrate.bat (see docs/CLOUD_DEPLOYMENT.md).');
+}
+
 $errors = [];
 $username = '';
 

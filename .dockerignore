@@ -1,0 +1,12 @@
+# Not part of the website image (Dockerfile): source history, local settings and the store
+# computer's own data never leave it this way.
+.git
+app/config.php
+storage/backups/*
+storage/logs/*
+storage/sessions/*
+uploads/products/*
+tests
+docs/qa-evidence
+*.log
+shots

@@ -1,0 +1,26 @@
+# Render Blueprint for the cloud website (docs/CLOUD_DEPLOYMENT.md).
+# In Render: New > Blueprint > choose this repository. Render asks for the values marked
+# "sync: false" (the database settings from TiDB Cloud); they are kept in Render, never in GitHub.
+services:
+  - type: web
+    name: sarisari-store
+    runtime: docker
+    plan: free                 # Render's free web service: no charge, sleeps after 15 idle minutes
+    region: singapore          # closest to the Philippines; keep the TiDB cluster in Singapore too
+    branch: claude/sari-sari-code-review-saz0oj   # the branch with the cloud version; change after merging
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health.php
+    autoDeploy: true           # a new commit on the branch updates the website by itself
+    envVars:
+      - key: SARISARI_DB_HOST
+        sync: false            # e.g. gateway01.ap-southeast-1.prod.aws.tidbcloud.com
+      - key: SARISARI_DB_PORT
+        value: "4000"
+      - key: SARISARI_DB_USER
+        sync: false            # e.g. 2abcDEF.sarisari_web (see docs/CLOUD_DEPLOYMENT.md, step 3)
+      - key: SARISARI_DB_PASSWORD
+        sync: false
+      - key: SARISARI_DB_NAME
+        value: sarisari
+      - key: SARISARI_STORE_NAME
+        sync: false            # the name shown in the menu, e.g. "Aling Nena's Store"

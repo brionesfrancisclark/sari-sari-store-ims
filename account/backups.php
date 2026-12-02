@@ -68,13 +68,20 @@ $copyTo = (string) config('backup.copy_to', '');
 $totalSize = array_sum(array_column($backups, 'size'));
 $size = static fn (int $bytes): string => $bytes >= 1048576 ? number_format($bytes / 1048576, 1) . ' MB' : number_format($bytes / 1024, 1) . ' KB';
 
+$cloud = (bool) config('app.behind_https_proxy', false);   // the cloud website (docs/CLOUD_DEPLOYMENT.md)
 $pageTitle = 'Backups';
 $activeNav = 'backups';
 require APP_ROOT . '/app/Views/layout/header.php';
 ?>
+<?php if ($cloud): ?>
+<p class="summary page-intro">A backup saves every record (products, stock, sales, utang, payments, returns, expenses, the account and
+    the product photos) in one zip file. On this website, <strong>download every backup</strong> and keep it on your phone, computer or in
+    Google Drive: the copies on the web server are temporary and are removed when the website restarts.</p>
+<?php else: ?>
 <p class="summary page-intro">A backup saves every record (products, stock, sales, utang, payments, returns, expenses and the account) and
     the product photos in one zip file. Keep a copy away from this computer too, on a USB drive or in Google Drive: a backup that stays
     only here is lost with the computer.</p>
+<?php endif; ?>
 
 <section class="card">
     <h2 class="card-title">Last backup</h2>
@@ -85,7 +92,7 @@ require APP_ROOT . '/app/Views/layout/header.php';
     <dl class="stats">
         <div><dt>Last successful backup</dt><dd><?= $health['last'] === null ? 'None yet' : e(format_datetime($health['last']['at'])) ?></dd></div>
         <div><dt>Kind</dt><dd><?= $health['last'] === null ? '—' : e(BackupService::KINDS[$health['last']['kind']] ?? $health['last']['kind']) ?></dd></div>
-        <div><dt>Copies on this computer</dt><dd><?= number_format(count($backups)) ?> <span class="muted">(<?= e($size($totalSize)) ?>)</span></dd></div>
+        <div><dt><?= $cloud ? 'Temporary copies on the web server' : 'Copies on this computer' ?></dt><dd><?= number_format(count($backups)) ?> <span class="muted">(<?= e($size($totalSize)) ?>)</span></dd></div>
         <?php if (isset($status['last_failure'])): ?>
             <div><dt>Last failed attempt</dt><dd><?= e(format_datetime($status['last_failure']['at'])) ?></dd></div>
         <?php endif; ?>
@@ -108,7 +115,7 @@ require APP_ROOT . '/app/Views/layout/header.php';
     <p class="help">Each backup is read back and checked as soon as it is made. It takes a few seconds.</p>
 </section>
 
-<h2 class="section-title">Backups on this computer</h2>
+<h2 class="section-title"><?= $cloud ? 'Backups on the web server (temporary: download them)' : 'Backups on this computer' ?></h2>
 <?php if ($backups === []): ?>
     <p class="muted">None yet.</p>
 <?php else: ?>
@@ -131,6 +138,26 @@ require APP_ROOT . '/app/Views/layout/header.php';
         Backups made by hand and safety copies are never removed by the system.</p>
 <?php endif; ?>
 
+<?php if ($cloud): ?>
+<section class="card">
+    <h2 class="card-title">Keeping the data safe on this website</h2>
+    <ul>
+        <li><strong>Once a week</strong> (and before big changes), tap <strong>Make a backup and download it</strong> above, and keep the
+            zip file in Google Drive or on a computer. The warning at the top appears when the last backup is more than a week old.</li>
+        <li>The cloud database also keeps its own automatic backups (see docs/CLOUD_DEPLOYMENT.md).</li>
+    </ul>
+</section>
+
+<section class="card">
+    <h2 class="card-title">Restoring a backup</h2>
+    <p>Restoring replaces <strong>all</strong> the data, so it is done from a computer with XAMPP, not from a browser:</p>
+    <ol>
+        <li>Load the backup into XAMPP on the computer: drag the zip file onto <strong>tools\restore.bat</strong>.</li>
+        <li>Then copy it to this website: run <strong>tools\cloud-migrate.bat --replace</strong>. It saves a backup of the website's data
+            first, asks you to type <strong>REPLACE</strong>, copies everything and checks every record.</li>
+    </ol>
+</section>
+<?php else: ?>
 <section class="card">
     <h2 class="card-title">Automatic daily backup</h2>
     <p>Every day the system makes a backup by itself in two ways, so a day is not missed:</p>
@@ -158,4 +185,5 @@ require APP_ROOT . '/app/Views/layout/header.php';
             database updates and checks the records. If anything goes wrong, restore the safety copy the same way.</li>
     </ol>
 </section>
+<?php endif; ?>
 <?php require APP_ROOT . '/app/Views/layout/footer.php'; ?>

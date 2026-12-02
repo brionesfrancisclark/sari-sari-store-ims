@@ -16,8 +16,17 @@ cash-basis profit reports. One admin account. PHP 8 + MariaDB on XAMPP; no frame
 - Cash-basis reports: money received, cost of goods sold, gross and net profit, receivables, expenses
 - Dashboard, light and dark theme, phone-friendly pages
 - Backups: automatic daily backups, a Backups page to make and download them, warnings when a backup is overdue or failed
+- Free public website: runs on Render + TiDB Cloud (free plans) with the same features, see below
 - Phones: every page works on a phone (bottom navigation, lists as cards), a monitoring dashboard that refreshes by itself,
   installable as an app (Android and iPhone), and secure access from anywhere. See [docs/MOBILE_AND_REMOTE_ACCESS.md](docs/MOBILE_AND_REMOTE_ACCESS.md)
+
+## Free public website (no XAMPP needed)
+
+The system can also run as a free HTTPS website, for any phone or computer, with the store computer turned off:
+a free Render web service (Docker) and a free TiDB Cloud database, no credit card. Your data, photos and admin
+account are copied over and checked record by record with `tools\cloud-migrate.bat`.
+Step by step: [docs/CLOUD_DEPLOYMENT.md](docs/CLOUD_DEPLOYMENT.md). Choices, security and tests:
+[CLOUD_DEPLOYMENT_REPORT.md](CLOUD_DEPLOYMENT_REPORT.md).
 
 ## Setup on a new computer (Windows + XAMPP)
 

@@ -434,3 +434,32 @@ CREATE TABLE expenses (
     CONSTRAINT chk_expenses_amount CHECK (amount > 0),
     CONSTRAINT chk_expenses_void CHECK ((status = 'voided') = (voided_at IS NOT NULL))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Cloud hosting: logins, product photos and small settings kept in the database, because a cloud
+-- web server keeps no files between restarts (see migration 0008 and docs/CLOUD_DEPLOYMENT.md).
+-- On the store computer these stay empty.
+CREATE TABLE sessions (
+    id          VARCHAR(128)  NOT NULL,
+    data        MEDIUMBLOB    NOT NULL,
+    expires_at  INT UNSIGNED  NOT NULL,
+    PRIMARY KEY (id),
+    KEY idx_sessions_expires (expires_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE product_images (
+    name          VARCHAR(40)   NOT NULL,
+    content_type  VARCHAR(20)   NOT NULL,
+    data          MEDIUMBLOB    NOT NULL,
+    size          INT UNSIGNED  NOT NULL,
+    sha256        CHAR(64)      NOT NULL,
+    created_at    DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (name),
+    CONSTRAINT chk_product_images_name CHECK (name REGEXP '^[0-9a-f]{32}\\.(jpg|png|gif|webp)$')
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE app_settings (
+    name        VARCHAR(50)  NOT NULL,
+    value       TEXT         NOT NULL,
+    updated_at  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (name)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
