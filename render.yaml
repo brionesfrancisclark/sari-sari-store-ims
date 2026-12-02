@@ -12,13 +12,9 @@ services:
     healthCheckPath: /health.php
     autoDeploy: true           # a new commit on the branch updates the website by itself
     envVars:
-      - key: SARISARI_DB_HOST
-        sync: false            # e.g. gateway01.ap-southeast-1.prod.aws.tidbcloud.com
-      - key: SARISARI_DB_PORT
-        value: "4000"
-      - key: SARISARI_DB_USER
-        sync: false            # e.g. 2abcDEF.sarisari_web (see docs/CLOUD_DEPLOYMENT.md, step 3)
-      - key: SARISARI_DB_PASSWORD
+      # TiDB Cloud's connection string (Connect > General): mysql://USER:PASSWORD@HOST:4000/test
+      # (or SARISARI_DB_HOST / _USER / _PASSWORD separately, see docs/CLOUD_DEPLOYMENT.md)
+      - key: SARISARI_DATABASE_URL
         sync: false
       - key: SARISARI_DB_NAME
         value: sarisari

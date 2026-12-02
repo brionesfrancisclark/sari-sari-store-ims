@@ -192,13 +192,24 @@ take tens of megabytes.
 
 | Name | Needed | Meaning |
 |---|---|---|
-| `SARISARI_DB_HOST`, `SARISARI_DB_PORT`, `SARISARI_DB_USER`, `SARISARI_DB_PASSWORD`, `SARISARI_DB_NAME` | yes | The cloud database. The connection is always encrypted and the certificate is checked |
+| `SARISARI_DATABASE_URL` | yes, or the five below | TiDB Cloud's connection string `mysql://USER:PASSWORD@HOST:4000/test` (the store's database is still `sarisari`) |
+| `SARISARI_DB_HOST`, `SARISARI_DB_PORT`, `SARISARI_DB_USER`, `SARISARI_DB_PASSWORD`, `SARISARI_DB_NAME` | instead of the URL | The cloud database. The connection is always encrypted and the certificate is checked |
 | `SARISARI_STORE_NAME` | no | Name in the menu |
 | `SARISARI_TIMEZONE` | no | Default `Asia/Manila` |
 | `SARISARI_IDLE_TIMEOUT_MINUTES` | no | Log out after this many idle minutes (default 60) |
 | `SARISARI_BACKUP_WARN_HOURS`, `SARISARI_BACKUP_DANGER_HOURS` | no | Backup warning after 170 hours (7 days), red after 340 |
 | `SARISARI_ALLOW_SETUP` | no | `1` only for a brand-new store with no data to bring over: lets the first visitor create the admin account. Never set it when your data has been copied |
 | `SARISARI_DB_SSL_CA` | no | Certificate authorities file (default: the system's own) |
+
+## Bringing the data over from a backup file (no XAMPP needed on the copying computer)
+
+Instead of step 2, the data can be brought in from a backup zip (Backups page → **Make a backup and download it**):
+1. The website gets a temporary `SARISARI_IMPORT_TOKEN` (32+ random characters) in Render's environment settings.
+   While it is set, `cloud-import.php` accepts data **only with that token** and **only into empty tables**.
+2. On any computer with PHP and MariaDB: `SARISARI_IMPORT_TOKEN=... php tools/cloud-import-client.php backup.zip --url=https://<address>/`.
+   It checks the backup, loads it into a scratch database, sends every table and photo, and compares every table's
+   record count and SHA-256 checksum on both sides, the single admin account and the record checks.
+3. Remove `SARISARI_IMPORT_TOKEN` again: `cloud-import.php` then answers "not found" to everyone.
 
 ## When something goes wrong
 

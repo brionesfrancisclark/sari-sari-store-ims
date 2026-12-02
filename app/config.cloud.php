@@ -5,7 +5,8 @@
  * app/config.php. Every secret comes from the web host's environment variables (set in the host's
  * dashboard, never in GitHub): this file holds no password.
  *
- *   SARISARI_DB_HOST, SARISARI_DB_PORT, SARISARI_DB_NAME, SARISARI_DB_USER, SARISARI_DB_PASSWORD
+ *   SARISARI_DATABASE_URL (TiDB Cloud's connection string), or SARISARI_DB_HOST, SARISARI_DB_PORT,
+ *   SARISARI_DB_NAME, SARISARI_DB_USER, SARISARI_DB_PASSWORD
  *       the cloud database (TiDB Cloud). The connection is always encrypted and the server's
  *       certificate is checked.
  *   SARISARI_STORE_NAME      shown in the menu (optional)
@@ -17,6 +18,13 @@ $env = static function (string $name, string $default = ''): string {
     $value = getenv($name);
     return $value === false || trim($value) === '' ? $default : trim($value);
 };
+
+// Or one connection string, as TiDB Cloud's Connect button gives it:
+// SARISARI_DATABASE_URL=mysql://USER:PASSWORD@HOST:4000/test  (the database name in it is not used:
+// the store's own database is SARISARI_DB_NAME, "sarisari" unless set). Separate values win.
+$url = parse_url($env('SARISARI_DATABASE_URL'));
+$url = is_array($url) && in_array($url['scheme'] ?? '', ['mysql', 'mysqls', 'tidb'], true) ? $url : [];
+$fromUrl = static fn (string $part): string => isset($url[$part]) ? rawurldecode((string) $url[$part]) : '';
 
 return [
     'app' => [
@@ -37,11 +45,11 @@ return [
     ],
 
     'db' => [
-        'host' => $env('SARISARI_DB_HOST'),
-        'port' => (int) $env('SARISARI_DB_PORT', '4000'),
+        'host' => $env('SARISARI_DB_HOST', $fromUrl('host')),
+        'port' => (int) $env('SARISARI_DB_PORT', $fromUrl('port') ?: '4000'),
         'name' => $env('SARISARI_DB_NAME', 'sarisari'),
-        'user' => $env('SARISARI_DB_USER'),
-        'password' => $env('SARISARI_DB_PASSWORD'),
+        'user' => $env('SARISARI_DB_USER', $fromUrl('user')),
+        'password' => $env('SARISARI_DB_PASSWORD', $fromUrl('pass')),
         // Encrypted connection; the certificate is checked against the system's trusted authorities.
         'ssl_ca' => $env('SARISARI_DB_SSL_CA', '/etc/ssl/certs/ca-certificates.crt'),
     ],
